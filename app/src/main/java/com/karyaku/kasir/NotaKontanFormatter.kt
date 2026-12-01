@@ -466,11 +466,9 @@ object NotaKontanFormatter {
                 val out = ByteArrayOutputStream()
                 out.write(EscPosCommands.INIT)
                 out.write(EscPosCommands.ALIGN_LEFT)
-                out.write(printText.toByteArray(charset("GBK")))
-                val feed = cfg.feedLines.coerceIn(0, 3)
-                if (feed > 0) {
-                    out.write(byteArrayOf(0x1B, 0x64, feed.toByte()))
-                }
+                out.write((printText.trimEnd() + "\n").toByteArray(charset("GBK")))
+                val feed = cfg.feedLines.coerceIn(2, 6)
+                out.write(byteArrayOf(0x1B, 0x64, feed.toByte()))
                 if (cfg.autoCutPaper) {
                     out.write(EscPosCommands.CUT_PAPER)
                 }

@@ -79,7 +79,7 @@ data class PrinterUpgradeConfig(
     val printLogo: Boolean = true,
     val autoCutPaper: Boolean = false,
     val autoOpenDrawerOnCash: Boolean = false,
-    val feedLines: Int = 0,
+    val feedLines: Int = 3,
     val defaultReceiptMode: ReceiptTemplateMode = ReceiptTemplateMode.STANDARD,
     val defaultShareFormat: ReceiptShareFormat = ReceiptShareFormat.JPG,
     val storeTaxNpwp: String = ""
@@ -96,7 +96,7 @@ object PrinterUpgradePrefs {
             printLogo = prefs.getBoolean("print_logo", true),
             autoCutPaper = prefs.getBoolean("auto_cut_paper", false),
             autoOpenDrawerOnCash = prefs.getBoolean("auto_open_drawer_on_cash", false),
-            feedLines = prefs.getInt("feed_lines", 0).coerceIn(0, 3),
+            feedLines = prefs.getInt("feed_lines", 3).coerceIn(1, 6),
             defaultReceiptMode = ReceiptTemplateMode.fromKey(prefs.getString("default_receipt_mode", "STANDARD")),
             defaultShareFormat = ReceiptShareFormat.fromKey(prefs.getString("default_share_format", "JPG")),
             storeTaxNpwp = prefs.getString("store_tax_npwp", "") ?: ""
@@ -110,7 +110,7 @@ object PrinterUpgradePrefs {
             .putBoolean("print_logo", config.printLogo)
             .putBoolean("auto_cut_paper", config.autoCutPaper)
             .putBoolean("auto_open_drawer_on_cash", config.autoOpenDrawerOnCash)
-            .putInt("feed_lines", config.feedLines.coerceIn(0, 3))
+            .putInt("feed_lines", config.feedLines.coerceIn(1, 6))
             .putString("default_receipt_mode", config.defaultReceiptMode.key)
             .putString("default_share_format", config.defaultShareFormat.key)
             .putString("store_tax_npwp", config.storeTaxNpwp)
@@ -151,7 +151,7 @@ object PrinterUpgradePrefs {
 
         out.write(EscPosCommands.ALIGN_LEFT)
         out.write(sb.toString().toByteArray(charset("GBK")))
-        val fLines = cfg.feedLines.coerceIn(0, 3)
+        val fLines = cfg.feedLines.coerceIn(2, 6)
         if (fLines > 0) out.write(byteArrayOf(0x1B, 0x64, fLines.toByte()))
         if (cfg.autoCutPaper) {
             out.write(EscPosCommands.CUT_PAPER)
@@ -301,8 +301,8 @@ fun PrinterUpgradeSettingsSection(
             Text("Jarak Feed Kertas: ${cfg.feedLines} baris", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
-                    onClick = { updateCfg(cfg.copy(feedLines = (cfg.feedLines - 1).coerceIn(0, 3))) },
-                    enabled = cfg.feedLines > 0,
+                    onClick = { updateCfg(cfg.copy(feedLines = (cfg.feedLines - 1).coerceIn(1, 6))) },
+                    enabled = cfg.feedLines > 1,
                     modifier = Modifier.size(34.dp),
                     contentPadding = PaddingValues(0.dp),
                     shape = RoundedCornerShape(6.dp)
@@ -310,8 +310,8 @@ fun PrinterUpgradeSettingsSection(
                     Icon(Icons.Default.Remove, contentDescription = "Kurangi Feed", modifier = Modifier.size(16.dp))
                 }
                 OutlinedButton(
-                    onClick = { updateCfg(cfg.copy(feedLines = (cfg.feedLines + 1).coerceIn(0, 3))) },
-                    enabled = cfg.feedLines < 3,
+                    onClick = { updateCfg(cfg.copy(feedLines = (cfg.feedLines + 1).coerceIn(1, 6))) },
+                    enabled = cfg.feedLines < 6,
                     modifier = Modifier.size(34.dp),
                     contentPadding = PaddingValues(0.dp),
                     shape = RoundedCornerShape(6.dp)

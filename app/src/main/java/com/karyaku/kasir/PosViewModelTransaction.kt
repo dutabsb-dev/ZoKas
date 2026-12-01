@@ -707,13 +707,11 @@ fun PosViewModel.printReceipt(
             strukText
         }
 
-        val cleanReceiptText = adaptedText.trimEnd()
+        val cleanReceiptText = adaptedText.trimEnd() + "\n"
         outputStream.write(EscPosCommands.ALIGN_LEFT)
         outputStream.write(cleanReceiptText.toByteArray(charset("GBK")))
-        val effectiveFeed = cfg.feedLines.coerceIn(0, 3)
-        if (effectiveFeed > 0) {
-            outputStream.write(byteArrayOf(0x1B, 0x64, effectiveFeed.toByte()))
-        }
+        val effectiveFeed = cfg.feedLines.coerceIn(2, 6)
+        outputStream.write(byteArrayOf(0x1B, 0x64, effectiveFeed.toByte()))
         if (cfg.autoCutPaper) {
             outputStream.write(EscPosCommands.CUT_PAPER)
         }

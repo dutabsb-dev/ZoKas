@@ -1090,14 +1090,12 @@ private fun generatePrintData(
         strukText
     }
 
-    val cleanReceiptText = adaptedText.trimEnd()
+    val cleanReceiptText = adaptedText.trimEnd() + "\n"
     output.write(EscPosCommands.ALIGN_LEFT)
     output.write(cleanReceiptText.toByteArray(charset("GBK")))
 
-    val effectiveFeed = cfg.feedLines.coerceIn(0, 3)
-    if (effectiveFeed > 0) {
-        output.write(byteArrayOf(0x1B, 0x64, effectiveFeed.toByte()))
-    }
+    val effectiveFeed = cfg.feedLines.coerceIn(2, 6)
+    output.write(byteArrayOf(0x1B, 0x64, effectiveFeed.toByte()))
     if (cfg.autoCutPaper) {
         output.write(EscPosCommands.CUT_PAPER)
     }
