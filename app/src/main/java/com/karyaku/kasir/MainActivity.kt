@@ -1114,6 +1114,8 @@ fun ProductManagementScreen(viewModel: PosViewModel, settingsManager: SettingsMa
     val selectedBatchIds = remember { mutableStateListOf<Long>() }
     var showBatchDeleteAuth by remember { mutableStateOf(false) }
     var showStockAuditDialog by remember { mutableStateOf(false) }
+    var showBatchBarcodeStudio by remember { mutableStateOf(false) }
+    var singleBarcodeStudioProduct by remember { mutableStateOf<ProductEntity?>(null) }
 
     if (showStockAuditDialog) {
         StockAuditDialog(
@@ -1121,6 +1123,19 @@ fun ProductManagementScreen(viewModel: PosViewModel, settingsManager: SettingsMa
             viewModel = viewModel,
             currentUser = currentUser,
             onDismiss = { showStockAuditDialog = false }
+        )
+    }
+
+    if (showBatchBarcodeStudio || singleBarcodeStudioProduct != null) {
+        BarcodeLabelStudioDialog(
+            products = allProducts.filter { it.branchId == currentBranchId },
+            singleProduct = singleBarcodeStudioProduct,
+            storeName = settingsManager.storeName ?: "ZoKas Store",
+            settingsManager = settingsManager,
+            onDismiss = {
+                showBatchBarcodeStudio = false
+                singleBarcodeStudioProduct = null
+            }
         )
     }
 
@@ -1177,7 +1192,7 @@ fun ProductManagementScreen(viewModel: PosViewModel, settingsManager: SettingsMa
                                 if (variantActionType == "RESTOCK") productToRestock = targetProd
                                 if (variantActionType == "WASTE") productToWaste = targetProd
                                 if (variantActionType == "BARCODE" && targetProd != null) {
-                                    saveBarcodeToGallery(context, targetProd)
+                                    singleBarcodeStudioProduct = targetProd
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1378,6 +1393,30 @@ fun ProductManagementScreen(viewModel: PosViewModel, settingsManager: SettingsMa
                                 softWrap = false
                             )
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { showBatchBarcodeStudio = true },
+                        modifier = Modifier.fillMaxWidth().height(36.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCode2,
+                            contentDescription = "Cetak Barcode Massal",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = zokasText("Cetak / Download Barcode Massal (Batch)", "Batch Print / Download Barcodes", settingsManager.language),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -1612,7 +1651,7 @@ fun ProductManagementScreen(viewModel: PosViewModel, settingsManager: SettingsMa
                         productForVariantAction = target
                         variantActionType = "BARCODE"
                     } else {
-                        saveBarcodeToGallery(context, target)
+                        singleBarcodeStudioProduct = target
                     }
                 },
                 onDelete = {

@@ -211,6 +211,7 @@ fun PosScreen(
     var cartItemToEditSerial by remember { mutableStateOf<CartItem?>(null) }
     var cartItemToAssignStaff by remember { mutableStateOf<CartItem?>(null) }
     var productToManageBom by remember { mutableStateOf<ProductEntity?>(null) }
+    var barcodeStudioProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var showRawMaterialDialog by remember { mutableStateOf(false) }
     var completedTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
 
@@ -486,7 +487,7 @@ fun PosScreen(
                                 if (variantActionType == "RESTOCK") productToRestock = targetProd
                                 if (variantActionType == "WASTE") productToWaste = targetProd
                                 if (variantActionType == "BARCODE" && targetProd != null) {
-                                    saveBarcodeToGallery(context, targetProd)
+                                    barcodeStudioProduct = targetProd
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -663,7 +664,7 @@ fun PosScreen(
                 onSaveBarcode = {
                     val product = showActionDialogFor!!
                     showActionDialogFor = null
-                    saveBarcodeToGallery(context, product)
+                    barcodeStudioProduct = product
                 },
                 onDelete = { productToDelete = showActionDialogFor; showActionDialogFor = null }
             )
@@ -715,6 +716,16 @@ fun PosScreen(
                     cartItemToAssignStaff = null
                 },
                 onDismiss = { cartItemToAssignStaff = null }
+            )
+        }
+
+        if (barcodeStudioProduct != null) {
+            BarcodeLabelStudioDialog(
+                products = allProducts.filter { it.branchId == currentBranchId },
+                singleProduct = barcodeStudioProduct,
+                storeName = settingsManager.storeName ?: "ZoKas Store",
+                settingsManager = settingsManager,
+                onDismiss = { barcodeStudioProduct = null }
             )
         }
 
