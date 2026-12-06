@@ -572,7 +572,9 @@ fun SettingsAccountCard(
     onManageStaffClick: () -> Unit,
     onShiftHistoryClick: () -> Unit,
     onRegisterBiometricClick: () -> Unit,
-    language: String
+    language: String,
+    featureConfig: FeatureVisibilityConfig = FeatureVisibilityConfig(),
+    onUpdateFeatureConfig: (FeatureVisibilityConfig) -> Unit = {}
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     val lang = language
@@ -782,6 +784,107 @@ fun SettingsAccountCard(
                                 uncheckedTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                             )
                         )
+                    }
+
+                    if (currentUser.role == "OWNER") {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.AdminPanelSettings,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = zokasText("Hak Akses Akun Kasir", "Cashier Account Permissions", lang),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text(
+                                    text = zokasText(
+                                        "Pilih fitur tambahan yang boleh diakses saat login menggunakan akun Kasir:",
+                                        "Choose additional features accessible when signed in as Cashier:",
+                                        lang
+                                    ),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                val cashierPerms = listOf(
+                                    Triple(
+                                        zokasText("Total Omzet & Detail Laporan", "Total Revenue & Report Details", lang) to
+                                            zokasText("Buka Tab Laporan (Kartu Total Omzet lengkap + tombol Detail Laporan, tanpa Reset Rp 0 & Aset Gudang)", "Open Reports Tab (Total Omzet card + Report Details button, without Reset Rp 0 & Inventory Asset)", lang),
+                                        featureConfig.cashierCanViewOmzet
+                                    ) { v: Boolean -> onUpdateFeatureConfig(featureConfig.copy(cashierCanViewOmzet = v)) },
+                                    Triple(
+                                        zokasText("Riwayat Transaksi & Pelunasan DP/Bon", "Transaction History & DP/Credit", lang) to
+                                            zokasText("Tampilkan daftar riwayat transaksi & pelunasan DP/Bon di Tab Laporan (Void/Refund tetap khusus Owner)", "Show transaction history & DP/Credit settlement in Reports Tab (Void/Refund remains Owner-only)", lang),
+                                        featureConfig.cashierCanViewTxHistory
+                                    ) { v: Boolean -> onUpdateFeatureConfig(featureConfig.copy(cashierCanViewTxHistory = v)) },
+                                    Triple(
+                                        zokasText("Grafik Penjualan & Alert Kedaluwarsa", "Sales Charts & Expiry Alerts", lang) to
+                                            zokasText("Tampilkan grafik tren penjualan & daftar produk hampir kedaluwarsa di Tab Laporan", "Show sales trend charts & expiring products list in Reports Tab", lang),
+                                        featureConfig.cashierCanViewChartsAndAlerts
+                                    ) { v: Boolean -> onUpdateFeatureConfig(featureConfig.copy(cashierCanViewChartsAndAlerts = v)) },
+                                    Triple(
+                                        zokasText("Akses Tab Produk (Katalog & Stok)", "Products Tab Access (Catalog & Stock)", lang) to
+                                            zokasText("Tampilkan Tab Produk di navigasi bawah untuk akun Kasir", "Show Products Tab in bottom navigation for Cashier", lang),
+                                        featureConfig.cashierCanViewProducts
+                                    ) { v: Boolean -> onUpdateFeatureConfig(featureConfig.copy(cashierCanViewProducts = v)) },
+                                    Triple(
+                                        zokasText("Menu Kas Masuk / Keluar (Arus Kas)", "Cash In / Out Menu (Cash Flow)", lang) to
+                                            zokasText("Izinkan Kasir mencatat Kas Masuk/Keluar dari menu kanan atas layar Kasir", "Allow Cashier to record Cash In/Out from top-right POS menu", lang),
+                                        featureConfig.cashierCanOpenCashFlow
+                                    ) { v: Boolean -> onUpdateFeatureConfig(featureConfig.copy(cashierCanOpenCashFlow = v)) }
+                                )
+
+                                cashierPerms.forEach { (titlePair, checked, onToggle) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onToggle(!checked) }
+                                            .padding(vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = titlePair.first,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = titlePair.second,
+                                                fontSize = 10.sp,
+                                                lineHeight = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = checked,
+                                            onCheckedChange = onToggle
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 }

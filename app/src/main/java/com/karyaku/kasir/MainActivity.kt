@@ -459,8 +459,6 @@ fun MainNavigation(
     var showSearchDialog by remember { mutableStateOf(false) }
     var showTutorialDialog by remember { mutableStateOf(false) }
     var showReceiptHistoryDialog by remember { mutableStateOf(false) }
-    var showCashierOmzetDialog by remember { mutableStateOf(false) }
-    val activeShiftForOmzet by viewModel.activeShift.collectAsStateWithLifecycle()
     var posActionTrigger by remember { mutableStateOf<String?>(null) }
     var showBranchManagementDialog by remember { mutableStateOf(false) }
     var showStockTransferDialog by remember { mutableStateOf(false) }
@@ -484,7 +482,18 @@ fun MainNavigation(
         if (selectedTab == 1 && !featureConfig.productCatalogEnabled) selectedTab = 0
         if (selectedTab == 2 && !featureConfig.reportsAndProfitEnabled) selectedTab = 0
         if (selectedTab == 4 && !isKuliner) selectedTab = 0
-        if (currentUser.role == "CASHIER" && selectedTab != 0) selectedTab = 0
+        val cashierAllowProducts = featureConfig.productCatalogEnabled && featureConfig.cashierCanViewProducts
+        val cashierAllowReports = featureConfig.reportsAndProfitEnabled && (
+            featureConfig.cashierCanViewOmzet ||
+                featureConfig.cashierCanViewTxHistory ||
+                featureConfig.cashierCanViewChartsAndAlerts
+            )
+        if (currentUser.role == "CASHIER") {
+            val allowed = selectedTab == 0 ||
+                (selectedTab == 1 && cashierAllowProducts) ||
+                (selectedTab == 2 && cashierAllowReports)
+            if (!allowed) selectedTab = 0
+        }
         if (currentUser.role == "SUPERVISOR" && selectedTab != 0 && selectedTab != 2 && !(isKuliner && selectedTab == 4)) {
             selectedTab = 0
         }
@@ -665,16 +674,6 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
         )
     }
 
-    if (showCashierOmzetDialog && currentUser.role == "CASHIER" && featureConfig.cashierCanViewOmzet) {
-        CashierOmzetSummaryDialog(
-            transactions = transactions,
-            activeShift = activeShiftForOmzet,
-            currentBranchId = currentBranchIdForAlerts,
-            cashierName = currentUser.name,
-            language = language,
-            onDismiss = { showCashierOmzetDialog = false }
-        )
-    }
 
     if (showSearchDialog) {
         var query by remember { mutableStateOf(searchQuery) }
@@ -851,19 +850,6 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                         }
 
                         if (selectedTab == 0) {
-                            if (currentUser.role == "CASHIER" && featureConfig.cashierCanViewOmzet) {
-                                IconButton(
-                                    onClick = { showCashierOmzetDialog = true },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.MonetizationOn,
-                                        contentDescription = zokasText("Total Omzet", "Total Revenue", language),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
                             if (featureConfig.receiptOnlyMode || featureConfig.receiptHistoryEnabled) {
                                 IconButton(
                                     onClick = { showReceiptHistoryDialog = true },
@@ -900,13 +886,6 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                                             onClick = { showReceiptHistoryDialog = true; showMenu = false }
                                         )
                                     }
-                                    if (currentUser.role == "CASHIER" && featureConfig.cashierCanViewOmzet) {
-                                        DropdownMenuItem(
-                                            text = { Text(zokasText("Lihat Total Omzet", "View Total Revenue", language), fontWeight = FontWeight.SemiBold) },
-                                            leadingIcon = { Icon(Icons.Default.MonetizationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                                            onClick = { showCashierOmzetDialog = true; showMenu = false }
-                                        )
-                                    }
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     if (isKuliner) {
                                         DropdownMenuItem(
@@ -929,7 +908,7 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                                             onClick = { posActionTrigger = "HOLD"; showMenu = false }
                                         )
                                     }
-                                    if (currentUser.role == "OWNER" && featureConfig.cashFlowEnabled) {
+                                    if ((currentUser.role == "OWNER" || (currentUser.role == "CASHIER" && featureConfig.cashierCanOpenCashFlow)) && featureConfig.cashFlowEnabled) {
                                         DropdownMenuItem(
                                             text = { Text(LanguageManager.tr("kas_masuk_keluar", language)) },
                                             leadingIcon = { Icon(Icons.Default.AccountBox, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
@@ -1038,6 +1017,28 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                             label = { Text(LanguageManager.tr("dapur", language)) },
                             selected = selectedTab == 4,
                             onClick = { selectedTab = 4 }
+                        )
+                    }
+                } else if (currentUser.role == "CASHIER") {
+                    if (featureConfig.productCatalogEnabled && featureConfig.cashierCanViewProducts) {
+                        NavigationBarItem(
+                            icon = { Icon(Icons.Default.Inventory, contentDescription = "Products") },
+                            label = { Text(LanguageManager.tr("produk", language)) },
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 }
+                        )
+                    }
+                    if (featureConfig.reportsAndProfitEnabled && (
+                            featureConfig.cashierCanViewOmzet ||
+                                featureConfig.cashierCanViewTxHistory ||
+                                featureConfig.cashierCanViewChartsAndAlerts
+                            )
+                    ) {
+                        NavigationBarItem(
+                            icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
+                            label = { Text(LanguageManager.tr("laporan", language)) },
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 }
                         )
                     }
                 } else if (currentUser.role == "STAFF" && isKuliner) {
@@ -2158,172 +2159,6 @@ fun NotaKontanViewDialog(
                         Text("Tutup Nota", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                     }
                 }
-            }
-        }
-    )
-}
-
-
-@Composable
-fun CashierOmzetSummaryDialog(
-    transactions: List<com.karyaku.kasir.data.local.TransactionEntity>,
-    activeShift: com.karyaku.kasir.data.local.ShiftEntity?,
-    currentBranchId: Long,
-    cashierName: String,
-    language: String,
-    onDismiss: () -> Unit
-) {
-    val startOfToday = remember {
-        java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    }
-    val timeFmt = remember { java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()) }
-
-    val todaySuccessTx = remember(transactions, startOfToday, currentBranchId) {
-        transactions.filter { tx ->
-            tx.status == "SUCCESS" &&
-                tx.timestamp >= startOfToday &&
-                (tx.branchId == currentBranchId || tx.branchId == 0L)
-        }
-    }
-    val todayTotalOmzet = remember(todaySuccessTx) { todaySuccessTx.sumOf { it.totalPrice } }
-
-    val shiftSuccessTx = remember(transactions, activeShift, currentBranchId) {
-        val openShift = activeShift?.takeIf { it.endTime == null }
-        if (openShift == null) emptyList()
-        else transactions.filter { tx ->
-            tx.status == "SUCCESS" &&
-                tx.timestamp >= openShift.startTime &&
-                (tx.branchId == currentBranchId || tx.branchId == 0L)
-        }
-    }
-    val shiftTotalOmzet = remember(shiftSuccessTx) { shiftSuccessTx.sumOf { it.totalPrice } }
-
-    val paymentBreakdown = remember(todaySuccessTx) {
-        todaySuccessTx
-            .groupBy { it.paymentMethod.ifBlank { "CASH" }.uppercase(java.util.Locale.getDefault()) }
-            .map { (method, list) -> Triple(method, list.size, list.sumOf { it.totalPrice }) }
-            .sortedByDescending { it.third }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                Icons.Default.MonetizationOn,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text(
-                text = zokasText("Ringkasan Total Omzet", "Total Revenue Summary", language),
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = zokasText("Total Omzet Hari Ini", "Today's Total Revenue", language),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = formatRupiah(todayTotalOmzet),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = zokasText(
-                                "${todaySuccessTx.size} transaksi berhasil • Kasir: $cashierName",
-                                "${todaySuccessTx.size} completed sales • Cashier: $cashierName",
-                                language
-                            ),
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (activeShift != null && activeShift.endTime == null) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = zokasText("Omzet Shift Aktif", "Active Shift Revenue", language),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = formatRupiah(shiftTotalOmzet),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = zokasText(
-                                    "${shiftSuccessTx.size} transaksi sejak ${timeFmt.format(java.util.Date(activeShift.startTime))}",
-                                    "${shiftSuccessTx.size} sales since ${timeFmt.format(java.util.Date(activeShift.startTime))}",
-                                    language
-                                ),
-                                fontSize = 10.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                if (paymentBreakdown.isNotEmpty()) {
-                    Text(
-                        text = zokasText("Rincian per Metode Bayar (Hari Ini)", "By Payment Method (Today)", language),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        paymentBreakdown.forEach { (method, count, total) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("$method ($count)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(formatRupiah(total), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = zokasText(
-                        "Hanya menampilkan total omzet penjualan. Data modal (HPP), laba bersih, dan laporan pembukuan tetap tersembunyi.",
-                        "Displays sales revenue only. Cost (COGS), net profit, and full bookkeeping reports remain hidden.",
-                        language
-                    ),
-                    fontSize = 10.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss, shape = RoundedCornerShape(8.dp)) {
-                Text(zokasText("Tutup", "Close", language), fontWeight = FontWeight.Bold)
             }
         }
     )

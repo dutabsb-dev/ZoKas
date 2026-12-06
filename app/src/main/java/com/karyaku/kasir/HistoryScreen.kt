@@ -72,6 +72,15 @@ fun HistoryScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val featureConfig by FeatureVisibilityManager.configFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        FeatureVisibilityManager.ensureLoaded(context)
+    }
+    val isCashierRole = currentUser.role == "CASHIER"
+    val showFullReportCards = !isCashierRole
+    val showOmzetAndDetailCard = !isCashierRole || featureConfig.cashierCanViewOmzet
+    val showChartsAndAlerts = !isCashierRole || featureConfig.cashierCanViewChartsAndAlerts
+    val showTxHistoryAndDp = !isCashierRole || featureConfig.cashierCanViewTxHistory
     val dateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
     val lang = settingsManager.language
 
@@ -564,6 +573,7 @@ fun HistoryScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (showOmzetAndDetailCard) {
         item {
             val rangeChipLabel = remember(normalizedRangeStart, normalizedRangeEnd, dateFilter) {
                 if (dateFilter == "DATE_RANGE" || dateFilter == "CUSTOM_DATE") {
@@ -817,6 +827,8 @@ fun HistoryScreen(
             }
         }
 
+        }
+        if (showFullReportCards) {
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1445,6 +1457,8 @@ fun HistoryScreen(
             }
         }
 
+        }
+        if (showChartsAndAlerts) {
         item {
             val chartPrefs = remember { context.getSharedPreferences("zokas_report_chart_prefs", Context.MODE_PRIVATE) }
             var chartPeriod by remember { mutableStateOf(chartPrefs.getString("chart_period", "1W") ?: "1W") } // "1D", "1W", "1M", "6M", "CUSTOM"
@@ -1961,6 +1975,8 @@ fun HistoryScreen(
             }
         }
 
+        }
+        if (showFullReportCards) {
         item {
             Text(
                 LanguageManager.tr("staff_performance", lang),
@@ -2026,6 +2042,8 @@ fun HistoryScreen(
         }
 
         // AKSES CEPAT DP & KAS BON (PIUTANG) LANGSUNG DI TAB LAPORAN
+        }
+        if (showTxHistoryAndDp) {
         item {
             val dpAndBonList = remember(transactions) {
                 transactions.filter { tx ->
@@ -2197,6 +2215,8 @@ fun HistoryScreen(
             }
         }
 
+        }
+        if (showFullReportCards) {
         // KARTU BUKU PEMBUKUAN UNIVERSAL (E-BOOK PDF & EXCEL MULTI-SHEET)
         item {
             Card(
@@ -2325,6 +2345,8 @@ fun HistoryScreen(
             }
         }
 
+        }
+        if (showTxHistoryAndDp) {
         item {
             Text(
                 LanguageManager.tr("transaction_history", lang),
@@ -2421,6 +2443,7 @@ fun HistoryScreen(
                     }
                 }
             }
+        }
         }
     }
 }

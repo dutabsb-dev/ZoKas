@@ -98,7 +98,11 @@ data class FeatureVisibilityConfig(
     val multiBranchEnabled: Boolean = true,
     val remoteSyncEnabled: Boolean = true,
     val kitchenAndTableEnabled: Boolean = true,
-    val cashierCanViewOmzet: Boolean = false
+    val cashierCanViewOmzet: Boolean = false,
+    val cashierCanViewTxHistory: Boolean = false,
+    val cashierCanViewChartsAndAlerts: Boolean = false,
+    val cashierCanViewProducts: Boolean = false,
+    val cashierCanOpenCashFlow: Boolean = false
 ) {
     fun activeGroupCount(): Int {
         var count = 1 // Nota & Struk selalu tersedia
@@ -376,6 +380,10 @@ object FeatureVisibilityManager {
             put("remoteSyncEnabled", c.remoteSyncEnabled)
             put("kitchenAndTableEnabled", c.kitchenAndTableEnabled)
             put("cashierCanViewOmzet", c.cashierCanViewOmzet)
+            put("cashierCanViewTxHistory", c.cashierCanViewTxHistory)
+            put("cashierCanViewChartsAndAlerts", c.cashierCanViewChartsAndAlerts)
+            put("cashierCanViewProducts", c.cashierCanViewProducts)
+            put("cashierCanOpenCashFlow", c.cashierCanOpenCashFlow)
         }.toString()
     }
 
@@ -403,7 +411,11 @@ object FeatureVisibilityManager {
                 multiBranchEnabled = o.optBoolean("multiBranchEnabled", true),
                 remoteSyncEnabled = o.optBoolean("remoteSyncEnabled", true),
                 kitchenAndTableEnabled = o.optBoolean("kitchenAndTableEnabled", true),
-                cashierCanViewOmzet = o.optBoolean("cashierCanViewOmzet", false)
+                cashierCanViewOmzet = o.optBoolean("cashierCanViewOmzet", false),
+                cashierCanViewTxHistory = o.optBoolean("cashierCanViewTxHistory", false),
+                cashierCanViewChartsAndAlerts = o.optBoolean("cashierCanViewChartsAndAlerts", false),
+                cashierCanViewProducts = o.optBoolean("cashierCanViewProducts", false),
+                cashierCanOpenCashFlow = o.optBoolean("cashierCanOpenCashFlow", false)
             )
         }.getOrDefault(FeatureVisibilityConfig())
     }

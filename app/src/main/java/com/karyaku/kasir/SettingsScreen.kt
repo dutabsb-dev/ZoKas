@@ -566,7 +566,11 @@ fun SettingsScreen(
                         Toast.makeText(context, "Hanya OWNER yang bisa mendaftarkan biometrik.", Toast.LENGTH_SHORT).show()
                     }
                 },
-                language = language
+                language = language,
+                featureConfig = featureConfigState,
+                onUpdateFeatureConfig = { updatedCfg ->
+                    FeatureVisibilityManager.saveConfig(context, updatedCfg)
+                }
             )
         }
 
@@ -1918,16 +1922,6 @@ fun SettingsFeatureVisibilityCard(
                                         remoteSyncEnabled = v
                                     )
                                 )
-                            },
-                            Triple(
-                                zokasText(
-                                    "Izinkan Akun Kasir Lihat Total Omzet (Tanpa Laba/Laporan)",
-                                    "Allow Cashier to View Total Revenue (Omzet Only)",
-                                    language
-                                ),
-                                config.cashierCanViewOmzet
-                            ) { v: Boolean ->
-                                onConfigUpdated(config.copy(cashierCanViewOmzet = v))
                             }
                         )
 
