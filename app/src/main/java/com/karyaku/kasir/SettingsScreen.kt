@@ -1918,6 +1918,16 @@ fun SettingsFeatureVisibilityCard(
                                         remoteSyncEnabled = v
                                     )
                                 )
+                            },
+                            Triple(
+                                zokasText(
+                                    "Izinkan Akun Kasir Lihat Total Omzet (Tanpa Laba/Laporan)",
+                                    "Allow Cashier to View Total Revenue (Omzet Only)",
+                                    language
+                                ),
+                                config.cashierCanViewOmzet
+                            ) { v: Boolean ->
+                                onConfigUpdated(config.copy(cashierCanViewOmzet = v))
                             }
                         )
 

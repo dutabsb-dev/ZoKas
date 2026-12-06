@@ -97,7 +97,8 @@ data class FeatureVisibilityConfig(
     val hrPayrollEnabled: Boolean = true,
     val multiBranchEnabled: Boolean = true,
     val remoteSyncEnabled: Boolean = true,
-    val kitchenAndTableEnabled: Boolean = true
+    val kitchenAndTableEnabled: Boolean = true,
+    val cashierCanViewOmzet: Boolean = false
 ) {
     fun activeGroupCount(): Int {
         var count = 1 // Nota & Struk selalu tersedia
@@ -374,6 +375,7 @@ object FeatureVisibilityManager {
             put("multiBranchEnabled", c.multiBranchEnabled)
             put("remoteSyncEnabled", c.remoteSyncEnabled)
             put("kitchenAndTableEnabled", c.kitchenAndTableEnabled)
+            put("cashierCanViewOmzet", c.cashierCanViewOmzet)
         }.toString()
     }
 
@@ -400,7 +402,8 @@ object FeatureVisibilityManager {
                 hrPayrollEnabled = o.optBoolean("hrPayrollEnabled", true),
                 multiBranchEnabled = o.optBoolean("multiBranchEnabled", true),
                 remoteSyncEnabled = o.optBoolean("remoteSyncEnabled", true),
-                kitchenAndTableEnabled = o.optBoolean("kitchenAndTableEnabled", true)
+                kitchenAndTableEnabled = o.optBoolean("kitchenAndTableEnabled", true),
+                cashierCanViewOmzet = o.optBoolean("cashierCanViewOmzet", false)
             )
         }.getOrDefault(FeatureVisibilityConfig())
     }
