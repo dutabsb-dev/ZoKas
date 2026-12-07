@@ -273,7 +273,7 @@ fun MainContent(
                 }
             )
         } else if (!settingsManager.isSetupCompleted) {
-            SetupWizardScreen(
+            AskosOnboardingEntryScreen(
                 settingsManager = settingsManager,
                 viewModel = posViewModel,
                 onSetupComplete = { newAdmin ->
