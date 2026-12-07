@@ -312,6 +312,9 @@ fun PosScreen(
                 "ASKOS_OPEN_CART" -> {
                     if (isPhone && !isLandscape) showCartOnPhone = true
                 }
+                "ASKOS_OPEN_CATALOG" -> {
+                    if (isPhone && !isLandscape) showCartOnPhone = false
+                }
                 "ASKOS_CHECKOUT" -> {
                     if (cart.isNotEmpty()) showPaymentSheet = true
                     else Toast.makeText(context, "Keranjang masih kosong.", Toast.LENGTH_SHORT).show()

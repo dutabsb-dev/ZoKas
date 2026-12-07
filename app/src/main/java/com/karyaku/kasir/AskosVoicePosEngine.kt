@@ -258,16 +258,57 @@ object AskosVoicePosEngine {
             return AskosPosAction.OpenCheckout(method, cashAmount, reply)
         }
 
-        // 4. Navigasi Bantuan / Pengaturan
+        // 4. Navigasi Lengkap Seluruh Menu ZoKas (Kasir, Produk, Laporan, Dapur, & Sub-menu Pengaturan)
         when {
-            cleaned.contains("printer") || cleaned.contains("cetak struk") ->
-                return AskosPosAction.NavigateMenu("SETTINGS_PRINTER", "Siap, saya arahkan ke pengaturan Printer.")
+            // Sub-menu Pengaturan (Deep-Link)
+            cleaned.contains("printer") || cleaned.contains("thermal") || cleaned.contains("bluetooth") || cleaned.contains("cetak struk") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_PRINTER", "Siap, saya langsung buka pengaturan Thermal Printer.")
+            cleaned.contains("hak akses") || cleaned.contains("manajemen akun") || cleaned.contains("tambah kasir") || cleaned.contains("akun kasir") || cleaned.contains("karyawan") || cleaned.contains("pegawai") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_USERS", "Siap, saya arahkan ke Manajemen Akun dan Hak Akses Kasir.")
+            cleaned.contains("profil toko") || cleaned.contains("nama toko") || cleaned.contains("alamat toko") || cleaned.contains("logo toko") || cleaned.contains("footer struk") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_STORE", "Siap, saya buka pengaturan Profil Toko.")
+            cleaned.contains("pajak") || cleaned.contains("ppn") || cleaned.contains("service charge") || cleaned.contains("pembulatan") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_TAX", "Baik, saya buka pengaturan Pajak dan Service Charge.")
+            cleaned.contains("atur qris") || cleaned.contains("pengaturan qris") || cleaned.contains("rekening") || cleaned.contains("metode bayar") || cleaned.contains("metode pembayaran") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_PAYMENT", "Siap, saya buka pengaturan Metode Pembayaran dan QRIS.")
+            cleaned.contains("backup") || cleaned.contains("cadangkan") || cleaned.contains("restore") || cleaned.contains("pulihkan") || cleaned.contains("google drive") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_BACKUP", "Baik, saya buka menu Backup dan Restore Data.")
+            cleaned.contains("mode tampilan") || cleaned.contains("atur fitur") || cleaned.contains("modul") || cleaned.contains("nota kontan") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_FEATURES", "Siap, saya buka pengaturan Fitur dan Modul ZoKas.")
+            cleaned.contains("tema") || cleaned.contains("dark mode") || cleaned.contains("mode gelap") || cleaned.contains("mode terang") || cleaned.contains("ganti bahasa") ->
+                return AskosPosAction.NavigateMenu("SETTINGS_THEME", "Baik, saya buka pengaturan Tampilan, Tema, dan Bahasa.")
+            cleaned.contains("pengaturan") || cleaned.contains("setting") || cleaned.contains("setelan") ->
+                return AskosPosAction.NavigateMenu("TAB_SETTINGS", "Siap, saya buka halaman Pengaturan.")
+
+            // Aksi Cepat Kasir
             cleaned.contains("tutup kasir") || cleaned.contains("tutup shift") ->
                 return AskosPosAction.NavigateMenu("CLOSE_SHIFT", "Baik, saya buka menu Tutup Kasir.")
-            cleaned.contains("omzet") || cleaned.contains("laporan") ->
+            cleaned.contains("target shift") || cleaned.contains("target omzet") ->
+                return AskosPosAction.NavigateMenu("TARGET_SHIFT", "Siap, saya buka Target Sebelum Tutup Kasir.")
+            cleaned.contains("buka laci") || cleaned.contains("laci kasir") ->
+                return AskosPosAction.NavigateMenu("DRAWER", "Baik, saya buka konfirmasi Laci Kasir.")
+            cleaned.contains("kas masuk") || cleaned.contains("kas keluar") || cleaned.contains("arus kas") ->
+                return AskosPosAction.NavigateMenu("CASHFLOW", "Siap, saya buka menu Kas Masuk dan Keluar.")
+            cleaned.contains("pesanan parkir") || cleaned.contains("parkir pesanan") || cleaned.contains("hold order") ->
+                return AskosPosAction.NavigateMenu("HOLD", "Baik, saya buka daftar Pesanan Parkir.")
+            cleaned.contains("gabung meja") ->
+                return AskosPosAction.NavigateMenu("MERGE", "Siap, saya buka menu Gabung Meja.")
+            cleaned.contains("layar pelanggan") || cleaned.contains("cfd") ->
+                return AskosPosAction.NavigateMenu("OPEN_CFD", "Baik, saya buka pengaturan Layar Pelanggan.")
+            cleaned.contains("riwayat nota") || cleaned.contains("nota tercetak") ->
+                return AskosPosAction.NavigateMenu("RECEIPT_HISTORY", "Siap, saya buka Riwayat Nota Tercetak.")
+            cleaned.contains("katalog") || cleaned.contains("daftar barang") || cleaned.contains("halaman kasir") ->
+                return AskosPosAction.NavigateMenu("TAB_POS_CATALOG", "Siap, saya tampilkan katalog produk kasir.")
+
+            // Tab Utama Lainnya
+            cleaned.contains("omzet") || cleaned.contains("laporan") || cleaned.contains("riwayat transaksi") || cleaned.contains("laba") ->
                 return AskosPosAction.NavigateMenu("TAB_REPORTS", "Siap, saya buka halaman Laporan.")
-            cleaned.contains("barcode") ->
-                return AskosPosAction.NavigateMenu("BARCODE_STUDIO", "Baik, saya buka menu Cetak Barcode.")
+            cleaned.contains("barcode") || cleaned.contains("kelola produk") || cleaned.contains("tab produk") || cleaned.contains("stok barang") ->
+                return AskosPosAction.NavigateMenu("TAB_PRODUCTS", "Baik, saya buka halaman Manajemen Produk.")
+            cleaned.contains("dapur") || cleaned.contains("kitchen") ->
+                return AskosPosAction.NavigateMenu("TAB_KITCHEN", "Siap, saya buka Layar Dapur.")
+            cleaned.contains("panduan") || cleaned.contains("tutorial") || cleaned.contains("bantuan") ->
+                return AskosPosAction.NavigateMenu("OPEN_TUTORIAL", "Baik, saya buka Pusat Panduan dan Tutorial ZoKas.")
         }
 
         // 5. Cek apakah perintah hapus/kurangi

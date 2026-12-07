@@ -459,6 +459,7 @@ fun MainNavigation(
     var showSearchDialog by remember { mutableStateOf(false) }
     var showTutorialDialog by remember { mutableStateOf(false) }
     var showAskosDialog by remember { mutableStateOf(false) }
+    var isAskosFloatingActive by remember { mutableStateOf(false) }
     var askosTopBarState by remember { mutableStateOf(AskosState.IDLE) }
     var showReceiptHistoryDialog by remember { mutableStateOf(false) }
     var posActionTrigger by remember { mutableStateOf<String?>(null) }
@@ -664,99 +665,6 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
     }
 
     val currentCartForAskos by viewModel.cart.collectAsStateWithLifecycle()
-    if (showAskosDialog) {
-        val branchProductsForAskos = remember(allProductsForAlerts, currentBranchIdForAlerts) {
-            allProductsForAlerts.filter { it.branchId == currentBranchIdForAlerts }
-        }
-        AskosAssistantDialog(
-            products = branchProductsForAskos,
-            cartItemCount = currentCartForAskos.size,
-            language = language,
-            onMascotStateChange = { askosTopBarState = it },
-            onAction = { action ->
-                when (action) {
-                    is AskosPosAction.OpenNewCart -> {
-                        viewModel.cart.value.toList().forEach { item ->
-                            viewModel.deleteItem(item.product, item.selectedVariation)
-                        }
-                        viewModel.setDiscount(0L)
-                        viewModel.setCustomer(null)
-                        viewModel.applyVoucher("") { _, _ -> }
-                        selectedTab = 0
-                        posActionTrigger = "ASKOS_OPEN_CART"
-                    }
-                    is AskosPosAction.OpenCart -> {
-                        selectedTab = 0
-                        posActionTrigger = "ASKOS_OPEN_CART"
-                    }
-                    is AskosPosAction.AddItemToCart -> {
-                        viewModel.addToCart(action.product, "", action.quantity)
-                        selectedTab = 0
-                        posActionTrigger = "ASKOS_OPEN_CART"
-                    }
-                    is AskosPosAction.AddMultipleItemsToCart -> {
-                        action.items.forEach { parsed ->
-                            viewModel.addToCart(parsed.product, "", parsed.quantity)
-                        }
-                        selectedTab = 0
-                        posActionTrigger = "ASKOS_OPEN_CART"
-                    }
-                    is AskosPosAction.RemoveItemFromCart -> {
-                        viewModel.removeFromCart(action.product, "", action.quantity)
-                    }
-                    is AskosPosAction.OpenCheckout -> {
-                        selectedTab = 0
-                        posActionTrigger = "ASKOS_CHECKOUT"
-                        showAskosDialog = false
-                    }
-                    is AskosPosAction.NavigateMenu -> {
-                        when (action.targetRoute) {
-                            "SETTINGS_PRINTER" -> {
-                                if (currentUser.role == "OWNER") {
-                                    selectedTab = 3
-                                    showAskosDialog = false
-                                } else {
-                                    Toast.makeText(context, "Pengaturan Printer hanya dapat diakses oleh Owner.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            "CLOSE_SHIFT" -> {
-                                selectedTab = 0
-                                posActionTrigger = "CLOSE_SHIFT"
-                                showAskosDialog = false
-                            }
-                            "TAB_REPORTS" -> {
-                                val canOpenReports = currentUser.role == "OWNER" ||
-                                    currentUser.role == "SUPERVISOR" ||
-                                    (currentUser.role == "CASHIER" && (
-                                        featureConfig.cashierCanViewOmzet ||
-                                            featureConfig.cashierCanViewTxHistory ||
-                                            featureConfig.cashierCanViewChartsAndAlerts
-                                        ))
-                                if (canOpenReports && featureConfig.reportsAndProfitEnabled) {
-                                    selectedTab = 2
-                                    showAskosDialog = false
-                                } else {
-                                    Toast.makeText(context, "Akses Tab Laporan belum diaktifkan untuk akun ini.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            "BARCODE_STUDIO" -> {
-                                val canOpenProducts = currentUser.role == "OWNER" ||
-                                    (currentUser.role == "CASHIER" && featureConfig.cashierCanViewProducts)
-                                if (canOpenProducts && featureConfig.productCatalogEnabled) {
-                                    selectedTab = 1
-                                    showAskosDialog = false
-                                } else {
-                                    Toast.makeText(context, "Akses Tab Produk belum diaktifkan untuk akun ini.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    }
-                    is AskosPosAction.NotUnderstood -> { /* Diucapkan langsung oleh AsKos */ }
-                }
-            },
-            onDismiss = { showAskosDialog = false }
-        )
-    }
 
     if (showReceiptHistoryDialog) {
         ReceiptHistoryDialog(
@@ -1187,6 +1095,133 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
             if (showStockTransferDialog) {
                 StockTransferDialog(viewModel = viewModel, currentUser = currentUser, onDismiss = { showStockTransferDialog = false })
             }
+
+            val branchProductsForAskos = remember(allProductsForAlerts, currentBranchIdForAlerts) {
+                allProductsForAlerts.filter { it.branchId == currentBranchIdForAlerts }
+            }
+            AskosAssistantHost(
+                isDialogOpen = showAskosDialog,
+                isFloatingActive = isAskosFloatingActive,
+                showQuickFloatingShortcut = hideTopHeader, // Muncul otomatis saat di layar Keranjang HP
+                products = branchProductsForAskos,
+                cartItemCount = currentCartForAskos.size,
+                language = language,
+                onOpenDialog = { showAskosDialog = true },
+                onMinimizeToFloating = {
+                    showAskosDialog = false
+                    isAskosFloatingActive = true
+                },
+                onCloseAll = {
+                    showAskosDialog = false
+                    isAskosFloatingActive = false
+                },
+                onMascotStateChange = { askosTopBarState = it },
+                onAction = { action ->
+                    when (action) {
+                        is AskosPosAction.OpenNewCart -> {
+                            viewModel.cart.value.toList().forEach { item ->
+                                viewModel.deleteItem(item.product, item.selectedVariation)
+                            }
+                            viewModel.setDiscount(0L)
+                            viewModel.setCustomer(null)
+                            viewModel.applyVoucher("") { _, _ -> }
+                            selectedTab = 0
+                            posActionTrigger = "ASKOS_OPEN_CART"
+                        }
+                        is AskosPosAction.OpenCart -> {
+                            selectedTab = 0
+                            posActionTrigger = "ASKOS_OPEN_CART"
+                        }
+                        is AskosPosAction.AddItemToCart -> {
+                            viewModel.addToCart(action.product, "", action.quantity)
+                            selectedTab = 0
+                            posActionTrigger = "ASKOS_OPEN_CART"
+                        }
+                        is AskosPosAction.AddMultipleItemsToCart -> {
+                            action.items.forEach { parsed ->
+                                viewModel.addToCart(parsed.product, "", parsed.quantity)
+                            }
+                            selectedTab = 0
+                            posActionTrigger = "ASKOS_OPEN_CART"
+                        }
+                        is AskosPosAction.RemoveItemFromCart -> {
+                            viewModel.removeFromCart(action.product, "", action.quantity)
+                        }
+                        is AskosPosAction.OpenCheckout -> {
+                            selectedTab = 0
+                            posActionTrigger = "ASKOS_CHECKOUT"
+                        }
+                        is AskosPosAction.NavigateMenu -> {
+                            when (action.targetRoute) {
+                                "SETTINGS_PRINTER",
+                                "SETTINGS_USERS",
+                                "SETTINGS_STORE",
+                                "SETTINGS_TAX",
+                                "SETTINGS_PAYMENT",
+                                "SETTINGS_BACKUP",
+                                "SETTINGS_FEATURES",
+                                "SETTINGS_THEME",
+                                "TAB_SETTINGS" -> {
+                                    if (currentUser.role == "OWNER") {
+                                        selectedTab = 3
+                                        if (action.targetRoute != "TAB_SETTINGS") {
+                                            AskosNavigationBus.requestSettingsSection(action.targetRoute)
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Menu Pengaturan hanya dapat diakses oleh Owner.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                "CLOSE_SHIFT", "TARGET_SHIFT", "DRAWER", "CASHFLOW", "HOLD", "MERGE" -> {
+                                    selectedTab = 0
+                                    posActionTrigger = action.targetRoute
+                                }
+                                "OPEN_CFD" -> {
+                                    selectedTab = 0
+                                    showCfdDialog = true
+                                }
+                                "RECEIPT_HISTORY" -> {
+                                    showReceiptHistoryDialog = true
+                                }
+                                "TAB_POS_CATALOG" -> {
+                                    selectedTab = 0
+                                    posActionTrigger = "ASKOS_OPEN_CATALOG"
+                                }
+                                "TAB_REPORTS" -> {
+                                    val canOpenReports = currentUser.role == "OWNER" ||
+                                        currentUser.role == "SUPERVISOR" ||
+                                        (currentUser.role == "CASHIER" && (
+                                            featureConfig.cashierCanViewOmzet ||
+                                                featureConfig.cashierCanViewTxHistory ||
+                                                featureConfig.cashierCanViewChartsAndAlerts
+                                            ))
+                                    if (canOpenReports && featureConfig.reportsAndProfitEnabled) {
+                                        selectedTab = 2
+                                    } else {
+                                        Toast.makeText(context, "Akses Tab Laporan belum diaktifkan untuk akun ini.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                "TAB_PRODUCTS", "BARCODE_STUDIO" -> {
+                                    val canOpenProducts = currentUser.role == "OWNER" ||
+                                        (currentUser.role == "CASHIER" && featureConfig.cashierCanViewProducts)
+                                    if (canOpenProducts && featureConfig.productCatalogEnabled) {
+                                        selectedTab = 1
+                                    } else {
+                                        Toast.makeText(context, "Akses Tab Produk belum diaktifkan untuk akun ini.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                "TAB_KITCHEN" -> {
+                                    if (isKuliner) selectedTab = 4
+                                    else Toast.makeText(context, "Layar Dapur hanya aktif untuk usaha Kuliner.", Toast.LENGTH_SHORT).show()
+                                }
+                                "OPEN_TUTORIAL" -> {
+                                    showTutorialDialog = true
+                                }
+                            }
+                        }
+                        is AskosPosAction.NotUnderstood -> { /* Diucapkan langsung oleh AsKos */ }
+                    }
+                }
+            )
         }
     }
 }
