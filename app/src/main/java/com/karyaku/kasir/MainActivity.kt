@@ -458,6 +458,8 @@ fun MainNavigation(
     var showMenu by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showTutorialDialog by remember { mutableStateOf(false) }
+    var showAskosDialog by remember { mutableStateOf(false) }
+    var askosTopBarState by remember { mutableStateOf(AskosState.IDLE) }
     var showReceiptHistoryDialog by remember { mutableStateOf(false) }
     var posActionTrigger by remember { mutableStateOf<String?>(null) }
     var showBranchManagementDialog by remember { mutableStateOf(false) }
@@ -661,6 +663,93 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
         )
     }
 
+    val currentCartForAskos by viewModel.cart.collectAsStateWithLifecycle()
+    if (showAskosDialog) {
+        val branchProductsForAskos = remember(allProductsForAlerts, currentBranchIdForAlerts) {
+            allProductsForAlerts.filter { it.branchId == currentBranchIdForAlerts }
+        }
+        AskosAssistantDialog(
+            products = branchProductsForAskos,
+            cartItemCount = currentCartForAskos.size,
+            onMascotStateChange = { askosTopBarState = it },
+            onAction = { action ->
+                when (action) {
+                    is AskosPosAction.OpenNewCart -> {
+                        viewModel.cart.value.toList().forEach { item ->
+                            viewModel.deleteItem(item.product, item.selectedVariation)
+                        }
+                        viewModel.setDiscount(0L)
+                        viewModel.setCustomer(null)
+                        viewModel.applyVoucher("") { _, _ -> }
+                        selectedTab = 0
+                        posActionTrigger = "ASKOS_OPEN_CART"
+                    }
+                    is AskosPosAction.OpenCart -> {
+                        selectedTab = 0
+                        posActionTrigger = "ASKOS_OPEN_CART"
+                    }
+                    is AskosPosAction.AddItemToCart -> {
+                        viewModel.addToCart(action.product, "", action.quantity)
+                        selectedTab = 0
+                        posActionTrigger = "ASKOS_OPEN_CART"
+                    }
+                    is AskosPosAction.RemoveItemFromCart -> {
+                        viewModel.removeFromCart(action.product, "", action.quantity)
+                    }
+                    is AskosPosAction.OpenCheckout -> {
+                        selectedTab = 0
+                        posActionTrigger = "ASKOS_CHECKOUT"
+                        showAskosDialog = false
+                    }
+                    is AskosPosAction.NavigateMenu -> {
+                        when (action.targetRoute) {
+                            "SETTINGS_PRINTER" -> {
+                                if (currentUser.role == "OWNER") {
+                                    selectedTab = 3
+                                    showAskosDialog = false
+                                } else {
+                                    Toast.makeText(context, "Pengaturan Printer hanya dapat diakses oleh Owner.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            "CLOSE_SHIFT" -> {
+                                selectedTab = 0
+                                posActionTrigger = "CLOSE_SHIFT"
+                                showAskosDialog = false
+                            }
+                            "TAB_REPORTS" -> {
+                                val canOpenReports = currentUser.role == "OWNER" ||
+                                    currentUser.role == "SUPERVISOR" ||
+                                    (currentUser.role == "CASHIER" && (
+                                        featureConfig.cashierCanViewOmzet ||
+                                            featureConfig.cashierCanViewTxHistory ||
+                                            featureConfig.cashierCanViewChartsAndAlerts
+                                        ))
+                                if (canOpenReports && featureConfig.reportsAndProfitEnabled) {
+                                    selectedTab = 2
+                                    showAskosDialog = false
+                                } else {
+                                    Toast.makeText(context, "Akses Tab Laporan belum diaktifkan untuk akun ini.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            "BARCODE_STUDIO" -> {
+                                val canOpenProducts = currentUser.role == "OWNER" ||
+                                    (currentUser.role == "CASHIER" && featureConfig.cashierCanViewProducts)
+                                if (canOpenProducts && featureConfig.productCatalogEnabled) {
+                                    selectedTab = 1
+                                    showAskosDialog = false
+                                } else {
+                                    Toast.makeText(context, "Akses Tab Produk belum diaktifkan untuk akun ini.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                    is AskosPosAction.NotUnderstood -> { /* Diucapkan langsung oleh AsKos */ }
+                }
+            },
+            onDismiss = { showAskosDialog = false }
+        )
+    }
+
     if (showReceiptHistoryDialog) {
         ReceiptHistoryDialog(
             transactions = transactions,
@@ -835,6 +924,11 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                             }
                         }
 
+                        AskosTopBarButton(
+                            state = askosTopBarState,
+                            onClick = { showAskosDialog = true }
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
                         NotificationBellButton(
                             unreadCount = unreadNotifCount,
                             onClick = { showNotificationCenter = true }

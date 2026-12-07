@@ -309,6 +309,13 @@ fun PosScreen(
                 "CASHFLOW" -> showCashFlowDialog = true
                 "TARGET_SHIFT" -> showEditTargetDialog = true
                 "CLOSE_SHIFT" -> showCloseShiftDialog = true
+                "ASKOS_OPEN_CART" -> {
+                    if (isPhone && !isLandscape) showCartOnPhone = true
+                }
+                "ASKOS_CHECKOUT" -> {
+                    if (cart.isNotEmpty()) showPaymentSheet = true
+                    else Toast.makeText(context, "Keranjang masih kosong.", Toast.LENGTH_SHORT).show()
+                }
             }
             onActionHandled()
         }
