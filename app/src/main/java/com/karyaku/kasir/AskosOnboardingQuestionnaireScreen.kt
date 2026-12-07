@@ -143,7 +143,7 @@ fun AskosOnboardingQuestionnaireScreen(
     var voiceTargetField by remember { mutableStateOf("STORE") } // "STORE" | "OWNER"
 
     val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
-    val recognizerRef = remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val speechManager = remember { AskosSpeechRecognizerManager(context) }
 
     val langOptions = remember {
         listOf(
@@ -206,60 +206,26 @@ fun AskosOnboardingQuestionnaireScreen(
 
     fun startVoiceInput(target: String) {
         voiceTargetField = target
-        val hasPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPerm) return
-
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            Toast.makeText(context, "Mikrofon suara tidak tersedia. Silakan ketik manual.", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        mainHandler.post {
-            try {
-                ttsRef.value?.stop()
-                recognizerRef.value?.cancel()
-                val sr = recognizerRef.value ?: SpeechRecognizer.createSpeechRecognizer(context).also {
-                    recognizerRef.value = it
+        ttsRef.value?.stop()
+        speechManager.startListening(
+            langCode = selectedLang,
+            preferOffline = true,
+            onReady = { askosState = AskosState.LISTENING },
+            onResults = { matches ->
+                val spoken = matches.firstOrNull().orEmpty().trim()
+                if (spoken.isNotBlank()) {
+                    if (voiceTargetField == "STORE") storeName = spoken
+                    else ownerName = spoken
+                    askosState = AskosState.HAPPY
+                } else {
+                    askosState = AskosState.IDLE
                 }
-                sr.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { askosState = AskosState.LISTENING }
-                    override fun onBeginningOfSpeech() { askosState = AskosState.LISTENING }
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { askosState = AskosState.THINKING }
-                    override fun onError(error: Int) {
-                        askosState = AskosState.IDLE
-                        Toast.makeText(context, "Suara kurang jelas. Silakan coba lagi atau ketik manual.", Toast.LENGTH_SHORT).show()
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                        if (spoken.isNotBlank()) {
-                            if (voiceTargetField == "STORE") storeName = spoken
-                            else ownerName = spoken
-                            askosState = AskosState.HAPPY
-                        } else {
-                            askosState = AskosState.IDLE
-                        }
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (selectedLang == "en") "en-US" else "id-ID")
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                }
-                askosState = AskosState.LISTENING
-                sr.startListening(intent)
-            } catch (_: Exception) {
+            },
+            onError = { errMsg ->
                 askosState = AskosState.IDLE
-                Toast.makeText(context, "Gagal membuka mikrofon. Silakan ketik manual.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
             }
-        }
+        )
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -292,7 +258,7 @@ fun AskosOnboardingQuestionnaireScreen(
         ttsRef.value = tts
         onDispose {
             mainHandler.removeCallbacksAndMessages(null)
-            try { recognizerRef.value?.destroy() } catch (_: Exception) {}
+            speechManager.destroy()
             try { ttsRef.value?.stop(); ttsRef.value?.shutdown() } catch (_: Exception) {}
         }
     }

@@ -1,14 +1,8 @@
 package com.karyaku.kasir
 
 import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
@@ -21,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
@@ -36,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
 import com.karyaku.kasir.data.local.ProductEntity
 import java.util.Locale
 
@@ -44,17 +38,22 @@ import java.util.Locale
 fun AskosAssistantDialog(
     products: List<ProductEntity>,
     cartItemCount: Int,
+    language: String = "id",
     onAction: (AskosPosAction) -> Unit,
     onMascotStateChange: (AskosState) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val speechManager = remember { AskosSpeechRecognizerManager(context) }
+    val modelStatus = remember { AskosSpeechRecognizerManager.checkOfflineModelStatus(context) }
 
+    var activeLang by remember { mutableStateOf(LanguageManager.normalizeLang(language)) }
     var askosState by remember { mutableStateOf(AskosState.IDLE) }
+    var micLevel by remember { mutableFloatStateOf(0f) }
     var lastTranscript by remember { mutableStateOf("") }
     var askosReply by remember {
-        mutableStateOf("Halo! Saya AsKos. Tekan mikrofon lalu bilang "Keranjang baru" atau sebutkan barang seperti "Ayam 5,5 Kg".")
+        mutableStateOf("Halo! Saya AsKos. Tekan mikrofon lalu bilang \"Keranjang baru\" atau sebutkan barang seperti \"Ayam 5,5 Kg dan gula 2 kilo\".")
     }
     var continuousSellMode by remember { mutableStateOf(true) }
     var manualInput by remember { mutableStateOf("") }
@@ -63,20 +62,20 @@ fun AskosAssistantDialog(
     val latestProducts by rememberUpdatedState(products)
     val latestOnAction by rememberUpdatedState(onAction)
     val latestContinuous by rememberUpdatedState(continuousSellMode)
+    val latestLang by rememberUpdatedState(activeLang)
 
     LaunchedEffect(askosState) {
         onMascotStateChange(askosState)
     }
 
-    // Text-to-Speech (TTS) Engine
     val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
-    val recognizerRef = remember { mutableStateOf<SpeechRecognizer?>(null) }
     val startListeningRef = remember { mutableStateOf<() -> Unit>({}) }
 
     fun speakReply(text: String, autoRestartListening: Boolean) {
         askosReply = text
         val engine = ttsRef.value
         if (engine != null && isTtsReady) {
+            engine.language = if (latestLang == "en") Locale.US else Locale("id", "ID")
             val utteranceId = if (autoRestartListening) "askos_auto_listen" else "askos_once"
             askosState = AskosState.SPEAKING
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -88,21 +87,22 @@ fun AskosAssistantDialog(
         }
     }
 
-    fun handleCommandText(rawText: String) {
-        if (rawText.isBlank()) {
+    fun handleHypotheses(hypotheses: List<String>) {
+        if (hypotheses.isEmpty()) {
             askosState = AskosState.IDLE
             return
         }
-        lastTranscript = rawText
+        lastTranscript = hypotheses.first()
         askosState = AskosState.THINKING
 
-        val action = AskosVoicePosEngine.parseCommand(rawText, latestProducts)
+        val action = AskosVoicePosEngine.parseHypotheses(hypotheses, latestProducts, latestLang)
         latestOnAction(action)
 
         val shouldKeepListening = latestContinuous && when (action) {
             is AskosPosAction.OpenNewCart,
             is AskosPosAction.OpenCart,
             is AskosPosAction.AddItemToCart,
+            is AskosPosAction.AddMultipleItemsToCart,
             is AskosPosAction.RemoveItemFromCart -> true
             else -> false
         }
@@ -111,6 +111,7 @@ fun AskosAssistantDialog(
             is AskosPosAction.OpenNewCart -> action.spokenReply
             is AskosPosAction.OpenCart -> action.spokenReply
             is AskosPosAction.AddItemToCart -> action.spokenReply
+            is AskosPosAction.AddMultipleItemsToCart -> action.spokenReply
             is AskosPosAction.RemoveItemFromCart -> action.spokenReply
             is AskosPosAction.OpenCheckout -> action.spokenReply
             is AskosPosAction.NavigateMenu -> action.spokenReply
@@ -119,87 +120,30 @@ fun AskosAssistantDialog(
         speakReply(reply, autoRestartListening = shouldKeepListening)
     }
 
-    fun createAndStartListening() {
-        val hasPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPerm) return
-
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            Toast.makeText(context, "Layanan pengenal suara tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show()
-            askosState = AskosState.IDLE
-            return
-        }
-
-        mainHandler.post {
-            try {
-                ttsRef.value?.stop()
-                recognizerRef.value?.cancel()
-                val sr = recognizerRef.value ?: SpeechRecognizer.createSpeechRecognizer(context).also {
-                    recognizerRef.value = it
-                }
-                sr.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        askosState = AskosState.LISTENING
-                    }
-                    override fun onBeginningOfSpeech() {
-                        askosState = AskosState.LISTENING
-                    }
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        askosState = AskosState.THINKING
-                    }
-                    override fun onError(error: Int) {
-                        askosState = AskosState.IDLE
-                        val msg = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "Belum terdengar jelas. Tekan mikrofon untuk coba lagi."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Tidak ada suara terdeteksi. Tekan mikrofon untuk bicara."
-                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                "Butuh paket suara offline Bahasa Indonesia atau koneksi internet."
-                            else -> "Pengenal suara berhenti (kode $error). Coba tekan mikrofon lagi."
-                        }
-                        askosReply = msg
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val best = matches?.firstOrNull().orEmpty()
-                        handleCommandText(best)
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!partial.isNullOrBlank()) {
-                            lastTranscript = partial
-                        }
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "id-ID")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                }
-                askosState = AskosState.LISTENING
-                sr.startListening(intent)
-            } catch (e: Exception) {
+    fun startSmartListening() {
+        ttsRef.value?.stop()
+        speechManager.startListening(
+            langCode = latestLang,
+            preferOffline = true,
+            onReady = { askosState = AskosState.LISTENING },
+            onRmsChanged = { micLevel = it },
+            onPartial = { partial -> lastTranscript = partial },
+            onResults = { matches -> handleHypotheses(matches) },
+            onError = { errMsg ->
                 askosState = AskosState.IDLE
-                askosReply = "Gagal memulai mikrofon: ${e.message}"
+                micLevel = 0f
+                askosReply = errMsg
             }
-        }
+        )
     }
 
-    startListeningRef.value = { createAndStartListening() }
+    startListeningRef.value = { startSmartListening() }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            createAndStartListening()
+            startSmartListening()
         } else {
             Toast.makeText(context, "Izin mikrofon diperlukan agar AsKos bisa mendengar suara Anda.", Toast.LENGTH_LONG).show()
         }
@@ -237,10 +181,7 @@ fun AskosAssistantDialog(
 
         onDispose {
             mainHandler.removeCallbacksAndMessages(null)
-            try {
-                recognizerRef.value?.destroy()
-                recognizerRef.value = null
-            } catch (_: Exception) {}
+            speechManager.destroy()
             try {
                 ttsRef.value?.stop()
                 ttsRef.value?.shutdown()
@@ -273,7 +214,7 @@ fun AskosAssistantDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "AsKos — Asisten Pintar ZoKas",
                             fontWeight = FontWeight.ExtraBold,
@@ -281,8 +222,8 @@ fun AskosAssistantDialog(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Keranjang saat ini: $cartItemCount item",
-                            fontSize = 11.sp,
+                            text = "${modelStatus.engineLabel} • Keranjang: $cartItemCount item",
+                            fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -293,29 +234,70 @@ fun AskosAssistantDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                // Pemilih Bahasa & Logat Daerah Cepat
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "id" to "Indonesia",
+                        "jv" to "Jawa",
+                        "su" to "Sunda",
+                        "mad" to "Madura",
+                        "en" to "English"
+                    ).forEach { (code, label) ->
+                        FilterChip(
+                            selected = activeLang == code,
+                            onClick = { activeLang = code },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
                 // Avatar Burung AsKos (Kedip-kedip + Paruh Gerak)
                 AskosMascotAvatar(
                     state = askosState,
-                    size = 92.dp,
+                    size = 88.dp,
                     onClick = {
                         if (askosState == AskosState.LISTENING) {
-                            recognizerRef.value?.stopListening()
+                            speechManager.stopListening()
                             askosState = AskosState.IDLE
                         } else {
-                            val hasPerm = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasPerm) createAndStartListening()
+                            if (speechManager.hasMicPermission()) startSmartListening()
                             else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     }
                 )
 
+                // Indikator level suara langsung saat mendengarkan
+                if (askosState == AskosState.LISTENING) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(0.7f).padding(vertical = 4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.GraphicEq,
+                            contentDescription = null,
+                            tint = Color(0xFF00BFA5),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = { micLevel.coerceIn(0.08f, 1f) },
+                            modifier = Modifier.weight(1f).height(6.dp),
+                            color = Color(0xFF00BFA5)
+                        )
+                    }
+                }
+
                 Text(
                     text = when (askosState) {
                         AskosState.LISTENING -> "Mendengarkan... silakan bicara"
-                        AskosState.THINKING -> "Memproses perintah..."
+                        AskosState.THINKING -> "AI mencocokkan suara & produk..."
                         AskosState.SPEAKING -> "AsKos sedang menjawab..."
                         AskosState.HAPPY -> "Berhasil!"
                         AskosState.IDLE -> "Ketuk burung atau tombol Mic untuk bicara"
@@ -325,7 +307,7 @@ fun AskosAssistantDialog(
                     color = if (askosState == AskosState.LISTENING) Color(0xFF00BFA5) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Balon Balasan AsKos
                 Surface(
@@ -336,7 +318,7 @@ fun AskosAssistantDialog(
                     Column(modifier = Modifier.padding(12.dp)) {
                         if (lastTranscript.isNotBlank()) {
                             Text(
-                                text = "Kamu: "$lastTranscript"",
+                                text = "Kamu: \"$lastTranscript\"",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -352,9 +334,9 @@ fun AskosAssistantDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Mode Jualan Aktif (Auto dengar lagi setelah tambah item)
+                // Mode Jualan Aktif
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -378,7 +360,7 @@ fun AskosAssistantDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Tombol Cepat Contoh Perintah
                 Row(
@@ -389,26 +371,22 @@ fun AskosAssistantDialog(
                 ) {
                     listOf("Keranjang baru", "Buka keranjang", "Bayar tunai", "Tutup kasir").forEach { quickCmd ->
                         AssistChip(
-                            onClick = { handleCommandText(quickCmd) },
+                            onClick = { handleHypotheses(listOf(quickCmd)) },
                             label = { Text(quickCmd, fontSize = 11.sp) }
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Tombol Mikrofon Utama
                 Button(
                     onClick = {
                         if (askosState == AskosState.LISTENING) {
-                            recognizerRef.value?.stopListening()
+                            speechManager.stopListening()
                             askosState = AskosState.IDLE
                         } else {
-                            val hasPerm = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasPerm) createAndStartListening()
+                            if (speechManager.hasMicPermission()) startSmartListening()
                             else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
@@ -435,7 +413,7 @@ fun AskosAssistantDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Fallback ketik singkat jika kondisi toko sangat bising
+                // Fallback ketik singkat
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -444,7 +422,7 @@ fun AskosAssistantDialog(
                     OutlinedTextField(
                         value = manualInput,
                         onValueChange = { manualInput = it },
-                        placeholder = { Text("Atau ketik (cth: Ayam 5,5 Kg)", fontSize = 11.sp) },
+                        placeholder = { Text("Atau ketik (cth: Ayam 5,5 Kg dan gula 2)", fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
@@ -454,7 +432,7 @@ fun AskosAssistantDialog(
                             if (manualInput.isNotBlank()) {
                                 val cmd = manualInput
                                 manualInput = ""
-                                handleCommandText(cmd)
+                                handleHypotheses(listOf(cmd))
                             }
                         }
                     ) {

@@ -671,6 +671,7 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
         AskosAssistantDialog(
             products = branchProductsForAskos,
             cartItemCount = currentCartForAskos.size,
+            language = language,
             onMascotStateChange = { askosTopBarState = it },
             onAction = { action ->
                 when (action) {
@@ -690,6 +691,13 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                     }
                     is AskosPosAction.AddItemToCart -> {
                         viewModel.addToCart(action.product, "", action.quantity)
+                        selectedTab = 0
+                        posActionTrigger = "ASKOS_OPEN_CART"
+                    }
+                    is AskosPosAction.AddMultipleItemsToCart -> {
+                        action.items.forEach { parsed ->
+                            viewModel.addToCart(parsed.product, "", parsed.quantity)
+                        }
                         selectedTab = 0
                         posActionTrigger = "ASKOS_OPEN_CART"
                     }
