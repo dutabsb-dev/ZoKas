@@ -1,6 +1,7 @@
 package com.karyaku.kasir
 
 import android.Manifest
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -55,6 +56,8 @@ fun AskosAssistantDialog(
     var askosReply by remember {
         mutableStateOf("Halo! Saya AsKos. Tekan mikrofon lalu bilang \"Keranjang baru\" atau sebutkan barang seperti \"Ayam 5,5 Kg dan gula 2 kilo\".")
     }
+    val voicePrefs = remember { context.getSharedPreferences("zokas_askos_prefs", Context.MODE_PRIVATE) }
+    var childVoiceMode by remember { mutableStateOf(voicePrefs.getBoolean("askos_child_voice", true)) }
     var continuousSellMode by remember { mutableStateOf(true) }
     var manualInput by remember { mutableStateOf("") }
     var isTtsReady by remember { mutableStateOf(false) }
@@ -63,6 +66,7 @@ fun AskosAssistantDialog(
     val latestOnAction by rememberUpdatedState(onAction)
     val latestContinuous by rememberUpdatedState(continuousSellMode)
     val latestLang by rememberUpdatedState(activeLang)
+    val latestChildVoice by rememberUpdatedState(childVoiceMode)
 
     LaunchedEffect(askosState) {
         onMascotStateChange(askosState)
@@ -76,6 +80,8 @@ fun AskosAssistantDialog(
         val engine = ttsRef.value
         if (engine != null && isTtsReady) {
             engine.language = if (latestLang == "en") Locale.US else Locale("id", "ID")
+            engine.setPitch(if (latestChildVoice) 1.52f else 1.0f)
+            engine.setSpeechRate(if (latestChildVoice) 1.10f else 1.05f)
             val utteranceId = if (autoRestartListening) "askos_auto_listen" else "askos_once"
             askosState = AskosState.SPEAKING
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -154,7 +160,8 @@ fun AskosAssistantDialog(
             if (status == TextToSpeech.SUCCESS) {
                 val engine = ttsRef.value
                 engine?.language = Locale("id", "ID")
-                engine?.setSpeechRate(1.05f)
+                engine?.setPitch(if (latestChildVoice) 1.52f else 1.0f)
+                engine?.setSpeechRate(if (latestChildVoice) 1.10f else 1.05f)
                 engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         mainHandler.post { askosState = AskosState.SPEAKING }
@@ -357,6 +364,37 @@ fun AskosAssistantDialog(
                     Switch(
                         checked = continuousSellMode,
                         onCheckedChange = { continuousSellMode = it }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Mode Suara Anak-anak (Lucu) vs Normal
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Suara AsKos Anak-anak (Ceria)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (childVoiceMode) "Nada ceria khas burung kecil aktif" else "Nada suara normal",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = childVoiceMode,
+                        onCheckedChange = { enabled ->
+                            childVoiceMode = enabled
+                            voicePrefs.edit().putBoolean("askos_child_voice", enabled).apply()
+                            val sample = if (enabled) "Halo! Ini suara ceria AsKos." else "Halo, ini suara normal AsKos."
+                            speakReply(sample, autoRestartListening = false)
+                        }
                     )
                 }
 

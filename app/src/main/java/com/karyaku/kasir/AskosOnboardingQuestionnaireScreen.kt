@@ -1,6 +1,7 @@
 package com.karyaku.kasir
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -139,6 +140,8 @@ fun AskosOnboardingQuestionnaireScreen(
 
     var askosState by remember { mutableStateOf(AskosState.SPEAKING) }
     var isTtsReady by remember { mutableStateOf(false) }
+    val voicePrefs = remember { context.getSharedPreferences("zokas_askos_prefs", Context.MODE_PRIVATE) }
+    val childVoiceMode = remember { voicePrefs.getBoolean("askos_child_voice", true) }
     var voiceEnabled by rememberSaveable { mutableStateOf(true) }
     var voiceTargetField by remember { mutableStateOf("STORE") } // "STORE" | "OWNER"
 
@@ -194,6 +197,8 @@ fun AskosOnboardingQuestionnaireScreen(
         val engine = ttsRef.value ?: return
         val locale = if (selectedLang == "en") Locale.US else Locale("id", "ID")
         engine.language = locale
+        engine.setPitch(if (childVoiceMode) 1.52f else 1.0f)
+        engine.setSpeechRate(if (childVoiceMode) 1.10f else 1.05f)
         askosState = AskosState.SPEAKING
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "askos_onboard")
     }
@@ -239,7 +244,8 @@ fun AskosOnboardingQuestionnaireScreen(
         val tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsRef.value?.language = Locale("id", "ID")
-                ttsRef.value?.setSpeechRate(1.05f)
+                ttsRef.value?.setPitch(if (childVoiceMode) 1.52f else 1.0f)
+                ttsRef.value?.setSpeechRate(if (childVoiceMode) 1.10f else 1.05f)
                 ttsRef.value?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         mainHandler.post { askosState = AskosState.SPEAKING }
