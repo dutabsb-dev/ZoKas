@@ -1199,6 +1199,16 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                             action.tableName?.let { viewModel.setTable(it) }
                         }
                         is AskosPosAction.SpeakOnlyInfo -> { /* Dijawab langsung oleh suara AsKos */ }
+                        is AskosPosAction.StartCreateProduct -> {
+                            val canOpenProducts = currentUser.role == "OWNER" ||
+                                (currentUser.role == "CASHIER" && featureConfig.cashierCanViewProducts)
+                            if (canOpenProducts && featureConfig.productCatalogEnabled) {
+                                selectedTab = 1
+                                AskosNavigationBus.startProductDraft()
+                            } else {
+                                Toast.makeText(context, "Akses Tambah Produk hanya untuk Owner atau Kasir yang diizinkan.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         is AskosPosAction.OpenCheckout -> {
                             selectedTab = 0
                             posActionTrigger = "ASKOS_CHECKOUT"
@@ -1319,6 +1329,18 @@ fun ProductManagementScreen(viewModel: PosViewModel, settingsManager: SettingsMa
 
     var showProductForm by remember { mutableStateOf(false) }
     var productToEdit by remember { mutableStateOf<ProductEntity?>(null) }
+
+    val askosProductDraft by AskosNavigationBus.productDraft.collectAsStateWithLifecycle()
+    LaunchedEffect(askosProductDraft.isActive, askosProductDraft.shouldClose) {
+        if (askosProductDraft.isActive) {
+            productToEdit = null
+            showProductForm = true
+        } else if (askosProductDraft.shouldClose) {
+            showProductForm = false
+            productToEdit = null
+            AskosNavigationBus.consumeProductDraftClose()
+        }
+    }
     var productToDelete by remember { mutableStateOf<ProductEntity?>(null) }
     var showActionDialogFor by remember { mutableStateOf<ProductEntity?>(null) }
 

@@ -89,6 +89,9 @@ sealed class AskosPosAction {
         val spokenReply: String
     ) : AskosPosAction()
 
+    /** "Buat produk baru" / "Tambah produk baru" -> Buka form Tambah Produk & mulai panduan suara */
+    data class StartCreateProduct(val spokenReply: String) : AskosPosAction()
+
     /** Jawaban informatif (omzet, laba, stok menipis, cek harga, panduan ZoKas) */
     data class SpeakOnlyInfo(val spokenReply: String) : AskosPosAction()
 
@@ -225,6 +228,7 @@ object AskosVoicePosEngine {
             val action = parseSingleCommand(candidate, storeContext, langCode)
             val priority = when (action) {
                 is AskosPosAction.OpenNewCart -> 100
+                is AskosPosAction.StartCreateProduct -> 99
                 is AskosPosAction.OpenCheckout -> 96
                 is AskosPosAction.SpeakOnlyInfo -> 94
                 is AskosPosAction.SetDiscount -> 93
@@ -286,6 +290,22 @@ object AskosVoicePosEngine {
 
         // 1. Business Intelligence Real-Time (Omzet, Laba, Terlaris, Stok Menipis, Expired, Bon, Cek Harga/Stok, Total Keranjang)
         handleBusinessIntelligenceQuery(cleaned, ctx)?.let { return it }
+
+        // 1b. Perintah Buat / Tambah Produk Baru Otomatis
+        if (cleaned.contains("buat produk") ||
+            cleaned.contains("bikin produk") ||
+            cleaned.contains("tambah produk") ||
+            cleaned.contains("produk baru") ||
+            cleaned.contains("tambah barang baru") ||
+            cleaned.contains("buat barang baru") ||
+            cleaned.contains("bikin barang baru") ||
+            cleaned.contains("gawe produk") ||
+            cleaned.contains("damel produk")
+        ) {
+            return AskosPosAction.StartCreateProduct(
+                "Siap! Saya buka menu Tambah Produk sekarang. Apa nama produk barunya?"
+            )
+        }
 
         // 2. Perintah Keranjang Baru / Reset
         if (cleaned.contains("keranjang baru") ||
@@ -962,6 +982,117 @@ object AskosVoicePosEngine {
             .replace(Regex("\\s+"), " ")
             .trim()
         return Triple(qty, unit, work)
+    }
+
+
+    /**
+     * Memproses jawaban suara bertahap saat AsKos mengisi form Tambah Produk secara otomatis:
+     * NAME -> CATEGORY -> PRICE -> STOCK -> COST_PRICE -> AUTO SAVE
+     */
+    fun parseProductDraftAnswer(
+        rawTranscript: String,
+        current: AskosProductDraft
+    ): Pair<AskosProductDraft, String> {
+        val rawTrim = rawTranscript.trim()
+        val cleaned = normalizeText(rawTrim)
+        if (cleaned.isBlank()) {
+            return current to "Suara kurang jelas, coba sebutkan lagi ya."
+        }
+
+        // Batal kapan saja
+        if (cleaned == "batal" || cleaned.contains("batalkan") || cleaned.contains("tutup form") || cleaned.contains("tidak jadi") || cleaned.contains("gak jadi")) {
+            return AskosProductDraft(isActive = false, step = AskosProductDraftStep.IDLE, shouldClose = true) to
+                "Baik, pembuatan produk baru dibatalkan."
+        }
+
+        val isSkip = cleaned == "lewati" || cleaned == "skip" || cleaned == "lanjut" || cleaned == "tidak ada" || cleaned == "kosong" || cleaned == "nol" || cleaned == "0"
+
+        return when (current.step) {
+            AskosProductDraftStep.NAME -> {
+                val cleanName = rawTrim
+                    .replace(Regex("^(hei |hai |halo )?(askos|as kos)[,\\s]*", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("^(namanya|nama produknya|nama produk|nama)\\s+", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                if (cleanName.length < 2) {
+                    current to "Nama produknya terlalu singkat. Coba sebutkan nama produknya lagi ya."
+                } else {
+                    val formattedName = cleanName.split(" ").joinToString(" ") { w ->
+                        w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale("id", "ID")) else it.toString() }
+                    }
+                    current.copy(
+                        name = formattedName,
+                        step = AskosProductDraftStep.CATEGORY
+                    ) to "Oke, nama produk $formattedName. Masuk kategori apa? Misalnya Minuman, Makanan, atau Sembako. Bilang lewati kalau mau Umum."
+                }
+            }
+
+            AskosProductDraftStep.CATEGORY -> {
+                val cat = if (isSkip) {
+                    "Umum"
+                } else {
+                    rawTrim
+                        .replace(Regex("^(kategorinya|kategori)\\s+", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                        .split(" ")
+                        .joinToString(" ") { w ->
+                            w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale("id", "ID")) else it.toString() }
+                        }
+                        .ifBlank { "Umum" }
+                }
+                current.copy(
+                    category = cat,
+                    step = AskosProductDraftStep.PRICE
+                ) to "Kategori $cat. Sekarang berapa harga jualnya?"
+            }
+
+            AskosProductDraftStep.PRICE -> {
+                val parsedPrice = extractFlexiblePrice(cleaned)
+                if (parsedPrice == null || parsedPrice <= 0L) {
+                    current to "Maaf, harga jualnya belum terbaca. Coba sebutkan misalnya 15 ribu atau 25000."
+                } else {
+                    current.copy(
+                        price = parsedPrice,
+                        step = AskosProductDraftStep.STOCK
+                    ) to "Harga jual ${formatRupiahSpoken(parsedPrice)}. Berapa jumlah stok awalnya?"
+                }
+            }
+
+            AskosProductDraftStep.STOCK -> {
+                val parsedStock = if (isSkip) 0 else extractFlexibleInt(cleaned)
+                if (parsedStock == null || parsedStock < 0) {
+                    current to "Jumlah stoknya belum terbaca. Coba sebutkan angkanya, misalnya 20 atau 50."
+                } else {
+                    current.copy(
+                        stock = parsedStock,
+                        step = AskosProductDraftStep.COST_PRICE
+                    ) to "Stok awal $parsedStock. Terakhir, berapa harga modalnya? Bilang lewati kalau mau langsung simpan."
+                }
+            }
+
+            AskosProductDraftStep.COST_PRICE -> {
+                val parsedCost = if (isSkip) 0L else (extractFlexiblePrice(cleaned) ?: 0L)
+                current.copy(
+                    costPrice = parsedCost,
+                    shouldSave = true,
+                    isActive = false,
+                    step = AskosProductDraftStep.IDLE
+                ) to "Mantap! Produk ${current.name} kategori ${current.category.ifBlank { "Umum" }} harga ${formatRupiahSpoken(current.price ?: 0L)} stok ${current.stock ?: 0} langsung saya simpan sekarang!"
+            }
+
+            AskosProductDraftStep.IDLE -> current to "Tidak ada form produk yang sedang aktif."
+        }
+    }
+
+    private fun extractFlexiblePrice(cleaned: String): Long? {
+        extractMoneyAmount(cleaned)?.let { return it }
+        // Tangkap angka kecil atau "15" jika user langsung bilang angka polos
+        val numMatch = Regex("(\\d+(?:\\.\\d+)?)").find(cleaned)
+        return numMatch?.groupValues?.get(1)?.toDoubleOrNull()?.toLong()
+    }
+
+    private fun extractFlexibleInt(cleaned: String): Int? {
+        val numMatch = Regex("(\\d+)").find(cleaned)
+        return numMatch?.groupValues?.get(1)?.toIntOrNull()
     }
 
     private fun extractMoneyAmount(cleaned: String): Long? {

@@ -112,6 +112,38 @@ fun ProductFormBottomSheet(
     var singlePrice by remember { mutableStateOf(productToEdit?.price?.toString() ?: "") }
     var singleStock by remember { mutableStateOf(productToEdit?.stock?.toString() ?: "") }
 
+    val askosDraft by AskosNavigationBus.productDraft.collectAsStateWithLifecycle()
+    LaunchedEffect(askosDraft) {
+        if (productToEdit == null && (askosDraft.isActive || askosDraft.shouldSave)) {
+            if (askosDraft.name.isNotBlank()) name = askosDraft.name
+            if (askosDraft.category.isNotBlank()) category = askosDraft.category
+            if (askosDraft.price != null) singlePrice = askosDraft.price.toString()
+            if (askosDraft.stock != null) singleStock = askosDraft.stock.toString()
+            if (askosDraft.costPrice != null) singleCost = askosDraft.costPrice.toString()
+
+            if (askosDraft.shouldSave && name.isNotBlank() && (singlePrice.toLongOrNull() ?: 0L) > 0L) {
+                val combinedCode = packSkuAndBarcode(productSku, barcode, baseUnit)
+                AskosNavigationBus.cancelProductDraft(closeForm = false)
+                onSave(
+                    name.trim(),
+                    singlePrice.toLongOrNull() ?: 0L,
+                    singleStock.toIntOrNull() ?: 0,
+                    category.trim().ifBlank { "Umum" },
+                    singleCost.toLongOrNull() ?: 0L,
+                    combinedCode,
+                    "",
+                    commission.toLongOrNull() ?: 0L,
+                    expiry,
+                    isService,
+                    isCombo,
+                    imagePath,
+                    wholesalePrice.toLongOrNull() ?: 0L,
+                    wholesaleMinQty.toIntOrNull() ?: 0
+                )
+            }
+        }
+    }
+
     var commission by remember { mutableStateOf(productToEdit?.commissionPerItem?.toString() ?: "0") }
     var wholesalePrice by remember { mutableStateOf(productToEdit?.wholesalePrice?.toString() ?: "0") }
     var wholesaleMinQty by remember { mutableStateOf(productToEdit?.wholesaleMinQty?.toString() ?: "0") }
@@ -537,6 +569,50 @@ fun ProductFormBottomSheet(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Tutup Form", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    if (productToEdit == null && askosDraft.isActive) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.2.dp, Color(0xFFD4AF37)),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AskosMascotAvatar(state = AskosState.LISTENING, size = 34.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AsKos Mengisi Produk Otomatis",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    val stepLabel = when (askosDraft.step) {
+                                        AskosProductDraftStep.NAME -> "Langkah 1/5: Sebutkan Nama Produk"
+                                        AskosProductDraftStep.CATEGORY -> "Langkah 2/5: Sebutkan Kategori"
+                                        AskosProductDraftStep.PRICE -> "Langkah 3/5: Sebutkan Harga Jual"
+                                        AskosProductDraftStep.STOCK -> "Langkah 4/5: Sebutkan Stok Awal"
+                                        AskosProductDraftStep.COST_PRICE -> "Langkah 5/5: Sebutkan Harga Modal (atau 'lewati')"
+                                        AskosProductDraftStep.IDLE -> "Selesai"
+                                    }
+                                    Text(
+                                        text = stepLabel,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { AskosNavigationBus.cancelProductDraft(closeForm = false) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Manual", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
 

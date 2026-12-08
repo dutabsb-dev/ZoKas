@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.karyaku.kasir.data.local.ProductEntity
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -90,6 +91,8 @@ fun AskosAssistantHost(
     val latestLang by rememberUpdatedState(activeLang)
     val latestChildVoice by rememberUpdatedState(childVoiceMode)
     val latestSessionActive by rememberUpdatedState(isDialogOpen || isFloatingActive)
+    val productDraftState by AskosNavigationBus.productDraft.collectAsStateWithLifecycle()
+    val latestProductDraft by rememberUpdatedState(productDraftState)
 
     LaunchedEffect(askosState) {
         onMascotStateChange(askosState)
@@ -124,6 +127,16 @@ fun AskosAssistantHost(
         lastTranscript = hypotheses.first()
         askosState = AskosState.THINKING
 
+        // Jika AsKos sedang dalam mode Wizard Tambah Produk Otomatis, arahkan jawaban ke form produk
+        val activeDraft = latestProductDraft
+        if (activeDraft.isActive && activeDraft.step != AskosProductDraftStep.IDLE) {
+            val (nextDraft, reply) = AskosVoicePosEngine.parseProductDraftAnswer(hypotheses.first(), activeDraft)
+            AskosNavigationBus.updateProductDraft(nextDraft)
+            val keepListeningWizard = nextDraft.isActive && !nextDraft.shouldSave && !nextDraft.shouldClose
+            speakReply(reply, autoRestartListening = keepListeningWizard)
+            return
+        }
+
         val action = AskosVoicePosEngine.parseHypotheses(hypotheses, latestStoreContext, latestLang)
         latestOnAction(action)
 
@@ -135,7 +148,8 @@ fun AskosAssistantHost(
             is AskosPosAction.RemoveItemFromCart,
             is AskosPosAction.SetDiscount,
             is AskosPosAction.SelectCustomer,
-            is AskosPosAction.SetOrderTypeOrTable -> true
+            is AskosPosAction.SetOrderTypeOrTable,
+            is AskosPosAction.StartCreateProduct -> true
             else -> false
         }
 
@@ -151,6 +165,7 @@ fun AskosAssistantHost(
             is AskosPosAction.SetOrderTypeOrTable -> action.spokenReply
             is AskosPosAction.OpenCheckout -> action.spokenReply
             is AskosPosAction.NavigateMenu -> action.spokenReply
+            is AskosPosAction.StartCreateProduct -> action.spokenReply
             is AskosPosAction.SpeakOnlyInfo -> action.spokenReply
             is AskosPosAction.NotUnderstood -> action.spokenReply
         }
