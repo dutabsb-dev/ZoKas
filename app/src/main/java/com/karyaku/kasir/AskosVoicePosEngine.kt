@@ -392,10 +392,18 @@ object AskosVoicePosEngine {
             }
         }
 
-        // 7. Perintah Buka Keranjang
-        if (cleaned == "keranjang" || cleaned.contains("buka keranjang") || cleaned.contains("lihat keranjang")) {
+        // 7. Perintah Buka Keranjang (Dinamis: "ayo ke keranjang", "bawa aku ke keranjang", "masuk keranjang", dll.)
+        val intentCore = stripDynamicFillers(cleaned)
+        if (intentCore == "keranjang" ||
+            cleaned.contains("buka keranjang") ||
+            cleaned.contains("lihat keranjang") ||
+            (hasNavigationVerb(cleaned) && cleaned.contains("keranjang") && !cleaned.contains("baru"))
+        ) {
             return AskosPosAction.OpenCart(localizedReply(langCode, "open_cart"))
         }
+
+        // 7b. Dynamic Intent Scoring untuk navigasi/aksi dengan kalimat santai/bebas
+        resolveDynamicNavigationIntent(cleaned, intentCore, langCode)?.let { return it }
 
         // 8. Perintah Bayar / Checkout
         if (cleaned.startsWith("bayar") || cleaned.contains("checkout") || cleaned.contains("selesai pesan")) {
@@ -1222,29 +1230,205 @@ object AskosVoicePosEngine {
         }
     }
 
+    /**
+     * Menghapus kata pengisi percakapan dinamis (stopwords) agar maksud utama langsung terbaca.
+     * Contoh: "ayo bawa aku ke keranjang dong" -> "keranjang"
+     */
+    private fun stripDynamicFillers(cleaned: String): String {
+        return cleaned
+            .replace(
+                Regex(
+                    "\\b(ayo|yuk|yok|mari|coba|tolong|bisa|minta|mau|ingin|pengen|pengin|" +
+                        "bawa|bawaan|antar|anter|arahkan|arahin|geser|pindah|pindahin|masuk|masukin|" +
+                        "pergi|menuju|tampilkan|tampilin|tunjukkan|tunjukin|kasih|liat|lihat|buka|bukain|bukakan|" +
+                        "aku|saya|gue|gw|kami|kita|dong|deh|nih|tuh|ya|yah|lah|kan|sih|aja|saja|sekarang|langsung|ke|di|halaman|menu)\\b"
+                ),
+                " "
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun hasNavigationVerb(cleaned: String): Boolean {
+        return Regex(
+            "\\b(ayo|yuk|bawa|antar|anter|arahkan|arahin|geser|pindah|masuk|pergi|menuju|buka|bukain|bukakan|lihat|liat|tampilkan|tampilin|ke)\\b"
+        ).containsMatchIn(cleaned)
+    }
+
+    /**
+     * Dynamic Intent Scoring: menangkap variasi kalimat bebas untuk navigasi & aksi utama.
+     */
+    private fun resolveDynamicNavigationIntent(
+        cleaned: String,
+        intentCore: String,
+        langCode: String
+    ): AskosPosAction? {
+        if (intentCore.isBlank()) return null
+
+        // Keranjang baru dinamis (misal: "yuk bikin keranjang baru", "bawa aku ke transaksi baru")
+        if ((intentCore.contains("keranjang") || intentCore.contains("transaksi") || intentCore.contains("pesanan") || intentCore.contains("nota")) &&
+            (intentCore.contains("baru") || intentCore.contains("kosong") || intentCore.contains("reset"))
+        ) {
+            return AskosPosAction.OpenNewCart(localizedReply(langCode, "new_cart"))
+        }
+
+        // Buat produk baru dinamis (misal: "ayo kita tambahin produk baru dong")
+        if ((intentCore.contains("produk") || intentCore.contains("barang")) &&
+            (intentCore.contains("baru") || cleaned.contains("buat") || cleaned.contains("bikin") || cleaned.contains("tambah"))
+        ) {
+            return AskosPosAction.StartCreateProduct(
+                "Siap! Saya buka menu Tambah Produk sekarang. Apa nama produk barunya?"
+            )
+        }
+
+        // Bayar / Checkout dinamis (misal: "yuk kita bayar sekarang")
+        if (intentCore == "bayar" || intentCore == "pembayaran" || intentCore == "checkout" ||
+            (hasNavigationVerb(cleaned) && (intentCore.contains("bayar") || intentCore.contains("pembayaran")))
+        ) {
+            val method = when {
+                cleaned.contains("qris") -> "QRIS"
+                cleaned.contains("transfer") || cleaned.contains("bank") -> "Bank Transfer"
+                cleaned.contains("bon") || cleaned.contains("hutang") -> "BON"
+                cleaned.contains("tunai") || cleaned.contains("cash") -> "CASH"
+                else -> null
+            }
+            val cashAmount = extractMoneyAmount(cleaned)
+            val reply = when {
+                method != null && cashAmount != null -> "Siap, bayar $method sebesar ${formatRupiahSpoken(cashAmount)}."
+                method != null -> "Siap, saya buka pembayaran $method."
+                else -> localizedReply(langCode, "checkout")
+            }
+            return AskosPosAction.OpenCheckout(method, cashAmount, reply)
+        }
+
+        // Navigasi menu dinamis dengan kata pengantar bebas ("ayo ke ...", "bawa aku ke ...")
+        if (hasNavigationVerb(cleaned)) {
+            when {
+                intentCore.contains("printer") || intentCore.contains("thermal") || intentCore.contains("struk") ->
+                    return AskosPosAction.NavigateMenu("SETTINGS_PRINTER", "Siap, saya langsung buka pengaturan Thermal Printer.")
+                intentCore.contains("kasir") && (intentCore.contains("tutup") || intentCore.contains("close") || intentCore.contains("shift")) ->
+                    return AskosPosAction.NavigateMenu("CLOSE_SHIFT", "Baik, saya buka menu Tutup Kasir.")
+                intentCore.contains("laporan") || intentCore.contains("omzet") || intentCore.contains("riwayat") ->
+                    return AskosPosAction.NavigateMenu("TAB_REPORTS", "Siap, saya buka halaman Laporan.")
+                intentCore.contains("produk") || intentCore.contains("stok") || intentCore.contains("barcode") ->
+                    return AskosPosAction.NavigateMenu("TAB_PRODUCTS", "Baik, saya buka halaman Manajemen Produk.")
+                intentCore.contains("setting") || intentCore.contains("pengaturan") || intentCore.contains("setelan") ->
+                    return AskosPosAction.NavigateMenu("TAB_SETTINGS", "Siap, saya buka halaman Pengaturan.")
+                intentCore.contains("dapur") || intentCore.contains("kitchen") ->
+                    return AskosPosAction.NavigateMenu("TAB_KITCHEN", "Siap, saya buka Layar Dapur.")
+                intentCore.contains("katalog") || intentCore == "kasir" || intentCore == "jualan" ->
+                    return AskosPosAction.NavigateMenu("TAB_POS_CATALOG", "Siap, saya tampilkan katalog produk kasir.")
+            }
+        }
+
+        return null
+    }
+
     private fun extractFlexiblePrice(cleaned: String): Long? {
-        extractMoneyAmount(cleaned)?.let { return it }
-        // Tangkap angka kecil atau "15" jika user langsung bilang angka polos
-        val numMatch = Regex("(\\d+(?:\\.\\d+)?)").find(cleaned)
-        return numMatch?.groupValues?.get(1)?.toDoubleOrNull()?.toLong()
+        extractMoneyAmount(cleaned)?.let { if (it > 0L) return it }
+        // Tangkap angka terformat ribuan seperti 35.000 atau 1.250.000
+        val cleanNoRp = cleaned.replace(Regex("(?i)rp\\.?\\s*"), "").trim()
+        val thousandMatch = Regex("(\\d{1,3}(?:[.,]\\d{3})+)").find(cleanNoRp)
+        if (thousandMatch != null) {
+            val digitsOnly = thousandMatch.groupValues[1].replace(".", "").replace(",", "")
+            digitsOnly.toLongOrNull()?.let { if (it > 0L) return it }
+        }
+        // Tangkap angka polos
+        val numMatch = Regex("(\\d+)").find(cleanNoRp)
+        return numMatch?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0L }
     }
 
     private fun extractFlexibleInt(cleaned: String): Int? {
-        val numMatch = Regex("(\\d+)").find(cleaned)
+        val cleanNoSep = cleaned.replace(Regex("(\\d)\\.(\\d{3})\\b"), "$1$2")
+        val numMatch = Regex("(\\d+)").find(cleanNoSep)
         return numMatch?.groupValues?.get(1)?.toIntOrNull()
     }
 
+    /**
+     * Parser nominal uang Indonesia super-tangguh:
+     * Mendukung: "35.000", "Rp 35.000", "35,000", "1.500.000", "35 ribu", "35,5 ribu",
+     * "tiga puluh lima ribu", "seratus lima puluh ribu", "setengah juta", "25000".
+     */
     private fun extractMoneyAmount(cleaned: String): Long? {
-        val jutaMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*juta").find(cleaned)
+        val work = cleaned
+            .lowercase(Locale("id", "ID"))
+            .replace(Regex("rp\\.?\\s*"), "")
+            .replace("rupiah", "")
+            .trim()
+
+        // 1. Format ribuan dengan titik/koma (cth: "35.000", "1.250.000", "35,000")
+        val formattedThousand = Regex("\\b(\\d{1,3}(?:[.,]\\d{3})+)\\b").find(work)
+        if (formattedThousand != null) {
+            val parsed = formattedThousand.groupValues[1].replace(".", "").replace(",", "").toLongOrNull()
+            if (parsed != null && parsed > 0L) return parsed
+        }
+
+        // 2. Pengali "juta" (cth: "1.5 juta", "setengah juta" -> sudah dinormalisasi jadi "0.5 juta")
+        val jutaMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*juta").find(work)
         if (jutaMatch != null) {
-            return ((jutaMatch.groupValues[1].toDoubleOrNull() ?: 0.0) * 1_000_000).toLong()
+            val v = ((jutaMatch.groupValues[1].toDoubleOrNull() ?: 0.0) * 1_000_000).toLong()
+            if (v > 0L) return v
         }
-        val ribuMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*(ribu|rb|ewu)").find(cleaned)
+
+        // 3. Kalimat angka terbilang majemuk (cth: "tiga puluh lima ribu" -> "3 puluh 5 ribu", "seratus ribu")
+        parseSpokenIndonesianMoney(work)?.let { if (it > 0L) return it }
+
+        // 4. Pengali "ribu" / "rb" / "ewu" (cth: "35 ribu", "12.5 ribu")
+        val ribuMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*(ribu|rb|ewu)").find(work)
         if (ribuMatch != null) {
-            return ((ribuMatch.groupValues[1].toDoubleOrNull() ?: 0.0) * 1_000).toLong()
+            val v = ((ribuMatch.groupValues[1].toDoubleOrNull() ?: 0.0) * 1_000).toLong()
+            if (v > 0L) return v
         }
-        val rawNum = Regex("\\b(\\d{3,7})\\b").find(cleaned)
-        return rawNum?.groupValues?.get(1)?.toLongOrNull()
+
+        // 5. Pengali "ratus" (cth: "5 ratus" -> 500)
+        val ratusMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*ratus").find(work)
+        if (ratusMatch != null) {
+            val v = ((ratusMatch.groupValues[1].toDoubleOrNull() ?: 0.0) * 100).toLong()
+            if (v > 0L) return v
+        }
+
+        // 6. Angka polos 3-9 digit (cth: "35000", "500")
+        val rawNum = Regex("\\b(\\d{3,9})\\b").find(work)
+        return rawNum?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun parseSpokenIndonesianMoney(text: String): Long? {
+        if (!text.contains("puluh") && !text.contains("ratus") && !text.contains("belas") &&
+            !text.contains("seribu") && !text.contains("seratus") && !text.contains("sejuta")
+        ) {
+            return null
+        }
+        val tokens = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        var total = 0L
+        var current = 0L
+        var matchedAny = false
+
+        for (t in tokens) {
+            when {
+                t == "seratus" -> { current += 100L; matchedAny = true }
+                t == "seribu" -> { total += if (current > 0L) current * 1000L else 1000L; current = 0L; matchedAny = true }
+                t == "sejuta" -> { total += 1_000_000L; current = 0L; matchedAny = true }
+                t == "belas" -> { current = if (current in 1..9) current + 10L else current; matchedAny = true }
+                t == "puluh" -> { current = if (current > 0L) current * 10L else 10L; matchedAny = true }
+                t == "ratus" -> { current = if (current > 0L) current * 100L else 100L; matchedAny = true }
+                t == "ribu" || t == "rb" || t == "ewu" -> {
+                    total += (if (current > 0L) current else 1L) * 1000L
+                    current = 0L
+                    matchedAny = true
+                }
+                t == "juta" -> {
+                    total += (if (current > 0L) current else 1L) * 1_000_000L
+                    current = 0L
+                    matchedAny = true
+                }
+                t.toLongOrNull() != null -> {
+                    current += t.toLong()
+                    matchedAny = true
+                }
+            }
+        }
+        val finalVal = total + current
+        return if (matchedAny && finalVal > 0L) finalVal else null
     }
 
     private fun findBestProductMatch(query: String, products: List<ProductEntity>): ProductEntity? {
