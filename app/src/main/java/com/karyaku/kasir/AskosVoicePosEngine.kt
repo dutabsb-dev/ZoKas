@@ -21,6 +21,13 @@ data class AskosParsedCartItem(
  * Snapshot data toko real-time agar AsKos dapat menjawab pertanyaan omzet, laba,
  * stok menipis, barang terlaris, piutang/bon, cek harga, pelanggan, & keranjang secara 100% offline.
  */
+data class AskosRequestedItem(
+    val productId: Long,
+    val productName: String,
+    val variation: String = "",
+    val requestedQty: Double
+)
+
 data class AskosStoreContext(
     val products: List<ProductEntity>,
     val transactions: List<TransactionEntity> = emptyList(),
@@ -29,7 +36,11 @@ data class AskosStoreContext(
     val bestSellers: List<BestSellerData> = emptyList(),
     val cart: List<CartItem> = emptyList(),
     val currentBranchId: Long = 1L,
-    val canViewReports: Boolean = true
+    val canViewReports: Boolean = true,
+    val activeDiscount: Long = 0L,
+    val activeVoucherDiscount: Long = 0L,
+    val activeVoucherCode: String = "",
+    val sessionRequestedItems: List<AskosRequestedItem> = emptyList()
 )
 
 /**
@@ -285,7 +296,10 @@ object AskosVoicePosEngine {
 
         val products = ctx.products
 
-        // 0. Pertanyaan Kemampuan & Bantuan Cara Pakai ZoKas (Knowledge Base Offline)
+        // 0. Salam & Sapaan Prioritas (agar selalu dijawab ramah dan tidak salah tangkap jadi produk)
+        handleGreetingPriority(cleaned, langCode)?.let { return it }
+
+        // 0b. Pertanyaan Kemampuan & Bantuan Cara Pakai ZoKas (Knowledge Base Offline)
         handleKnowledgeBaseQuery(cleaned)?.let { return it }
 
         // 1. Business Intelligence Real-Time (Omzet, Laba, Terlaris, Stok Menipis, Expired, Bon, Cek Harga/Stok, Total Keranjang)
@@ -393,10 +407,13 @@ object AskosVoicePosEngine {
                 else -> null
             }
             val cashAmount = extractMoneyAmount(cleaned)
+            val promoReminder = if (ctx.cart.isNotEmpty() && ctx.activeDiscount <= 0L && ctx.activeVoucherDiscount <= 0L) {
+                " Jangan lupa cek apakah ada diskon atau promo untuk pembeli ini ya."
+            } else ""
             val reply = when {
-                method != null && cashAmount != null -> "Siap, bayar $method sebesar ${formatRupiahSpoken(cashAmount)}."
-                method != null -> "Siap, saya buka pembayaran $method."
-                else -> localizedReply(langCode, "checkout")
+                method != null && cashAmount != null -> "Siap, bayar $method sebesar ${formatRupiahSpoken(cashAmount)}.$promoReminder"
+                method != null -> "Siap, saya buka pembayaran $method.$promoReminder"
+                else -> "${localizedReply(langCode, "checkout")}$promoReminder"
             }
             return AskosPosAction.OpenCheckout(method, cashAmount, reply)
         }
@@ -513,7 +530,7 @@ object AskosVoicePosEngine {
         // 13. Lapisan Basa-basi (Small Talk) — Prioritas di bawah transaksi & produk agar tidak mengganggu jualan
         handleSmallTalkQuery(cleaned, langCode)?.let { return it }
 
-        return AskosPosAction.NotUnderstood("Maaf, saya belum menemukan produk atau menu '$itemQuery'. Coba ucapkan lagi ya.")
+        return AskosPosAction.NotUnderstood("Maaf, saya tidak menemukan perintah ini.")
     }
 
     /**
@@ -524,24 +541,113 @@ object AskosVoicePosEngine {
             cleaned.contains("cek ") || cleaned.contains("info ") || cleaned.contains("ada ") ||
             cleaned.contains("siapa") || cleaned.contains("totalnya") || cleaned.contains("ringkasan")
 
-        // A. Total / Isi Keranjang Saat Ini
-        if (cleaned.contains("total keranjang") || cleaned.contains("isi keranjang") || cleaned == "totalnya" || cleaned.contains("berapa total")) {
+        // A. Detail Keranjang + Verifikasi Histori Pesanan + Pengingat Diskon/Promo
+        val asksCartDetailOrVerify = cleaned.contains("total keranjang") ||
+            cleaned.contains("isi keranjang") ||
+            cleaned.contains("bacakan keranjang") ||
+            cleaned.contains("detail keranjang") ||
+            cleaned.contains("cek keranjang") ||
+            cleaned.contains("cek pesanan") ||
+            cleaned.contains("sudah benar") ||
+            cleaned.contains("udah benar") ||
+            cleaned.contains("sesuai pesanan") ||
+            cleaned.contains("sesuai permintaan") ||
+            cleaned.contains("rekap pesanan") ||
+            cleaned.contains("ulangi pesanan") ||
+            cleaned == "totalnya" ||
+            cleaned.contains("berapa total")
+
+        if (asksCartDetailOrVerify) {
             if (ctx.cart.isEmpty()) {
-                return AskosPosAction.SpeakOnlyInfo("Keranjang belanja saat ini masih kosong.")
+                return AskosPosAction.SpeakOnlyInfo("Keranjang belanja saat ini masih kosong. Belum ada produk yang dimasukkan.")
             }
-            val totalCart = ctx.cart.sumOf { item ->
-                val price = if (item.product.wholesaleMinQty > 0 && item.quantity >= item.product.wholesaleMinQty && item.product.wholesalePrice > 0) {
+
+            val detailParts = ctx.cart.map { item ->
+                val isWholesale = item.product.wholesaleMinQty > 0 &&
+                    item.quantity >= item.product.wholesaleMinQty &&
+                    item.product.wholesalePrice > 0
+                val unitPrice = if (isWholesale) item.product.wholesalePrice else item.product.price
+                val lineTotal = (unitPrice * item.effectiveQty).toLong()
+                val varText = if (item.selectedVariation.isNotBlank()) " varian ${item.selectedVariation}" else ""
+                val grosirTag = if (isWholesale) " harga grosir" else ""
+                "${item.product.name}$varText ${formatQty(item.effectiveQty)} (${formatRupiahSpoken(lineTotal)}$grosirTag)"
+            }
+            val subtotalCart = ctx.cart.sumOf { item ->
+                val unitPrice = if (item.product.wholesaleMinQty > 0 && item.quantity >= item.product.wholesaleMinQty && item.product.wholesalePrice > 0) {
                     item.product.wholesalePrice
                 } else {
                     item.product.price
                 }
-                (price * item.effectiveQty).toLong()
+                (unitPrice * item.effectiveQty).toLong()
             }
-            val itemNames = ctx.cart.take(4).joinToString(", ") { "${it.product.name} ${formatQty(it.effectiveQty)}" }
-            val extra = if (ctx.cart.size > 4) " dan ${ctx.cart.size - 4} item lainnya" else ""
+            val totalDisc = (ctx.activeDiscount + ctx.activeVoucherDiscount).coerceAtLeast(0L)
+            val netTotal = (subtotalCart - totalDisc).coerceAtLeast(0L)
+
+            // Verifikasi kecocokan keranjang dengan histori yang diminta user pada sesi ini
+            val verifyNote = if (ctx.sessionRequestedItems.isNotEmpty()) {
+                val mismatches = mutableListOf<String>()
+                for (req in ctx.sessionRequestedItems) {
+                    val actual = ctx.cart.firstOrNull {
+                        it.product.id == req.productId &&
+                            it.selectedVariation.equals(req.variation, ignoreCase = true)
+                    }
+                    if (actual == null) {
+                        mismatches.add("${req.productName} diminta ${formatQty(req.requestedQty)} tapi belum ada di keranjang")
+                    } else if (kotlin.math.abs(actual.effectiveQty - req.requestedQty) > 0.01) {
+                        mismatches.add("${req.productName} diminta ${formatQty(req.requestedQty)}, di keranjang ${formatQty(actual.effectiveQty)}")
+                    }
+                }
+                if (mismatches.isEmpty()) {
+                    " Semuanya sudah cocok dengan histori pesanan yang diminta."
+                } else {
+                    " Perlu dicek: ${mismatches.take(3).joinToString("; ")}."
+                }
+            } else ""
+
+            // Cek peluang promo grosir yang hampir tercapai
+            val nearWholesale = ctx.cart.firstOrNull { item ->
+                item.product.wholesaleMinQty > 0 &&
+                    item.product.wholesalePrice > 0 &&
+                    item.quantity < item.product.wholesaleMinQty &&
+                    (item.product.wholesaleMinQty - item.quantity) <= 2
+            }
+            val promoNote = when {
+                totalDisc > 0L -> " Diskon aktif sebesar ${formatRupiahSpoken(totalDisc)}."
+                nearWholesale != null -> {
+                    val kurang = nearWholesale.product.wholesaleMinQty - nearWholesale.quantity
+                    " Info promo: tambah $kurang lagi untuk ${nearWholesale.product.name} bisa dapat harga grosir ${formatRupiahSpoken(nearWholesale.product.wholesalePrice)}. Apakah ada diskon atau promo lain?"
+                }
+                else -> " Belum ada diskon terpasang, apakah ada diskon atau promo untuk pembeli ini?"
+            }
+
+            val itemsSummary = detailParts.take(5).joinToString(", ")
+            val more = if (detailParts.size > 5) ", dan ${detailParts.size - 5} item lainnya" else ""
             return AskosPosAction.SpeakOnlyInfo(
-                "Di keranjang ada ${ctx.cart.size} jenis barang: $itemNames$extra. Total sementara ${formatRupiahSpoken(totalCart)}."
+                "Isi keranjang saat ini ada ${ctx.cart.size} item: $itemsSummary$more. Total ${formatRupiahSpoken(netTotal)}.$verifyNote$promoNote"
             )
+        }
+
+        // A2. Cek Promo / Diskon Aktif
+        if (cleaned.contains("ada promo") || cleaned.contains("ada diskon") || cleaned.contains("cek promo") || cleaned.contains("promo apa")) {
+            val totalDisc = ctx.activeDiscount + ctx.activeVoucherDiscount
+            val wholesaleProds = ctx.products.filter { it.wholesaleMinQty > 0 && it.wholesalePrice > 0 }.take(3)
+            val reply = buildString {
+                if (totalDisc > 0L) {
+                    append("Saat ini sudah ada diskon aktif sebesar ${formatRupiahSpoken(totalDisc)}")
+                    if (ctx.activeVoucherCode.isNotBlank()) append(" (voucher ${ctx.activeVoucherCode})")
+                    append(". ")
+                } else {
+                    append("Belum ada diskon atau voucher yang dipasang di keranjang. ")
+                }
+                if (wholesaleProds.isNotEmpty()) {
+                    val listText = wholesaleProds.joinToString(", ") {
+                        "${it.name} min ${it.wholesaleMinQty} jadi ${formatRupiahSpoken(it.wholesalePrice)}"
+                    }
+                    append("Produk dengan promo grosir: $listText. ")
+                }
+                append("Kalau mau pasang diskon, cukup bilang misalnya Diskon 5 ribu atau Diskon 10 persen.")
+            }
+            return AskosPosAction.SpeakOnlyInfo(reply)
         }
 
         // B. Cek Harga atau Stok Produk Tertentu (cth: "Harga ayam berapa", "Cek stok gula")
@@ -702,6 +808,39 @@ object AskosVoicePosEngine {
      * Sapaan sesuai jam, tanya kabar, penyemangat jualan, terima kasih, pujian, candaan/pantun,
      * serta dukungan sapaan Jawa, Sunda, Madura, dan Inggris.
      */
+    /**
+     * Penjawab salam prioritas tinggi (Islam, Kristen, Hindu, Buddha, Konghucu, & sapaan waktu/daerah)
+     */
+    private fun handleGreetingPriority(cleaned: String, langCode: String): AskosPosAction? {
+        if (cleaned.contains("assalam") || cleaned.contains("asalam") || cleaned == "salam") {
+            return AskosPosAction.SpeakOnlyInfo("Waalaikumsalam warahmatullahi wabarakatuh! Semoga dagangan hari ini berkah dan laris manis ya.")
+        }
+        if (cleaned.contains("shalom") || cleaned.contains("syalom")) {
+            return AskosPosAction.SpeakOnlyInfo("Shalom! Semoga damai sejahtera dan jualan hari ini lancar ya.")
+        }
+        if (cleaned.contains("om swastiastu") || cleaned.contains("swastiastu")) {
+            return AskosPosAction.SpeakOnlyInfo("Om Swastiastu! Semoga hari ini penuh keberkahan dan laris manis.")
+        }
+        if (cleaned.contains("namo buddhaya") || cleaned.contains("namo budaya")) {
+            return AskosPosAction.SpeakOnlyInfo("Namo Buddhaya! Semoga usaha hari ini lancar dan penuh berkah.")
+        }
+        if (cleaned.contains("salam kebajikan") || cleaned.contains("wei de dong tian")) {
+            return AskosPosAction.SpeakOnlyInfo("Salam kebajikan! AsKos siap bantu transaksi hari ini.")
+        }
+        if (cleaned == "halo" || cleaned == "hai" || cleaned == "hei" || cleaned == "hello" || cleaned == "hi" ||
+            cleaned == "pagi" || cleaned == "siang" || cleaned == "sore" || cleaned == "malam" ||
+            cleaned.contains("selamat pagi") || cleaned.contains("selamat siang") ||
+            cleaned.contains("selamat sore") || cleaned.contains("selamat malam") ||
+            cleaned.contains("sugeng enjang") || cleaned.contains("sugeng siang") ||
+            cleaned.contains("sugeng sonten") || cleaned.contains("sugeng dalu") ||
+            cleaned.contains("wilujeng enjing") || cleaned.contains("good morning") ||
+            cleaned.contains("good afternoon") || cleaned.contains("good evening")
+        ) {
+            return AskosPosAction.SpeakOnlyInfo(buildTimeGreeting(langCode))
+        }
+        return null
+    }
+
     private fun handleSmallTalkQuery(cleaned: String, langCode: String): AskosPosAction? {
         // A. Sapaan & Salam
         if (cleaned == "halo" || cleaned == "hai" || cleaned == "hei" || cleaned == "hello" || cleaned == "hi" ||

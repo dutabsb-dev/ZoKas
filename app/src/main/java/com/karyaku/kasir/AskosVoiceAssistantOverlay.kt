@@ -93,6 +93,13 @@ fun AskosAssistantHost(
     val latestSessionActive by rememberUpdatedState(isDialogOpen || isFloatingActive)
     val productDraftState by AskosNavigationBus.productDraft.collectAsStateWithLifecycle()
     val latestProductDraft by rememberUpdatedState(productDraftState)
+    val sessionRequestedItems = remember { mutableStateListOf<AskosRequestedItem>() }
+
+    LaunchedEffect(cartItemCount) {
+        if (cartItemCount == 0 && sessionRequestedItems.isNotEmpty()) {
+            sessionRequestedItems.clear()
+        }
+    }
 
     LaunchedEffect(askosState) {
         onMascotStateChange(askosState)
@@ -137,7 +144,55 @@ fun AskosAssistantHost(
             return
         }
 
-        val action = AskosVoicePosEngine.parseHypotheses(hypotheses, latestStoreContext, latestLang)
+        val effectiveStoreContext = latestStoreContext.copy(
+            sessionRequestedItems = sessionRequestedItems.toList()
+        )
+        val action = AskosVoicePosEngine.parseHypotheses(hypotheses, effectiveStoreContext, latestLang)
+
+        // Catat histori permintaan item user di sesi ini agar AsKos bisa mengecek kecocokan keranjang
+        when (action) {
+            is AskosPosAction.OpenNewCart -> sessionRequestedItems.clear()
+            is AskosPosAction.AddItemToCart -> {
+                val idx = sessionRequestedItems.indexOfFirst {
+                    it.productId == action.product.id && it.variation.equals(action.variation, ignoreCase = true)
+                }
+                if (idx >= 0) {
+                    val prev = sessionRequestedItems[idx]
+                    sessionRequestedItems[idx] = prev.copy(requestedQty = prev.requestedQty + action.quantity)
+                } else {
+                    sessionRequestedItems.add(
+                        AskosRequestedItem(action.product.id, action.product.name, action.variation, action.quantity)
+                    )
+                }
+            }
+            is AskosPosAction.AddMultipleItemsToCart -> {
+                action.items.forEach { parsed ->
+                    val idx = sessionRequestedItems.indexOfFirst {
+                        it.productId == parsed.product.id && it.variation.equals(parsed.variation, ignoreCase = true)
+                    }
+                    if (idx >= 0) {
+                        val prev = sessionRequestedItems[idx]
+                        sessionRequestedItems[idx] = prev.copy(requestedQty = prev.requestedQty + parsed.quantity)
+                    } else {
+                        sessionRequestedItems.add(
+                            AskosRequestedItem(parsed.product.id, parsed.product.name, parsed.variation, parsed.quantity)
+                        )
+                    }
+                }
+            }
+            is AskosPosAction.RemoveItemFromCart -> {
+                val idx = sessionRequestedItems.indexOfFirst {
+                    it.productId == action.product.id && it.variation.equals(action.variation, ignoreCase = true)
+                }
+                if (idx >= 0) {
+                    val nextQty = sessionRequestedItems[idx].requestedQty - action.quantity
+                    if (nextQty <= 0.01) sessionRequestedItems.removeAt(idx)
+                    else sessionRequestedItems[idx] = sessionRequestedItems[idx].copy(requestedQty = nextQty)
+                }
+            }
+            else -> {}
+        }
+
         latestOnAction(action)
 
         val shouldKeepListening = latestContinuous && when (action) {
@@ -434,7 +489,7 @@ fun AskosAssistantHost(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("Keranjang baru", "Omzet hari ini?", "Stok menipis?", "Ke thermal printer").forEach { quickCmd ->
+                        listOf("Keranjang baru", "Cek pesanan?", "Omzet hari ini?", "Ada promo?").forEach { quickCmd ->
                             AssistChip(
                                 onClick = {
                                     onMinimizeToFloating()

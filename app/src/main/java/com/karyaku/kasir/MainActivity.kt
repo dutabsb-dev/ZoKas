@@ -1099,6 +1099,9 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
             val allCustomersForAskos by viewModel.customers.collectAsStateWithLifecycle()
             val allExpensesForAskos by viewModel.expenses.collectAsStateWithLifecycle()
             val bestSellersForAskos by viewModel.bestSellers.collectAsStateWithLifecycle()
+            val activeDiscountForAskos by viewModel.discount.collectAsStateWithLifecycle()
+            val activeVoucherDiscountForAskos by viewModel.voucherDiscount.collectAsStateWithLifecycle()
+            val activeVoucherCodeForAskos by viewModel.appliedVoucher.collectAsStateWithLifecycle()
             val branchProductsForAskos = remember(allProductsForAlerts, currentBranchIdForAlerts) {
                 allProductsForAlerts.filter { it.branchId == currentBranchIdForAlerts }
             }
@@ -1113,7 +1116,10 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                 bestSellersForAskos,
                 currentCartForAskos,
                 currentBranchIdForAlerts,
-                canAskosViewReports
+                canAskosViewReports,
+                activeDiscountForAskos,
+                activeVoucherDiscountForAskos,
+                activeVoucherCodeForAskos
             ) {
                 AskosStoreContext(
                     products = branchProductsForAskos,
@@ -1123,7 +1129,10 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                     bestSellers = bestSellersForAskos,
                     cart = currentCartForAskos,
                     currentBranchId = currentBranchIdForAlerts,
-                    canViewReports = canAskosViewReports
+                    canViewReports = canAskosViewReports,
+                    activeDiscount = activeDiscountForAskos,
+                    activeVoucherDiscount = activeVoucherDiscountForAskos,
+                    activeVoucherCode = activeVoucherCodeForAskos
                 )
             }
             AskosAssistantHost(
