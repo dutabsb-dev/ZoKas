@@ -113,6 +113,13 @@ fun ProductFormBottomSheet(
     var singlePrice by remember { mutableStateOf(productToEdit?.price?.toString() ?: "") }
     var singleStock by remember { mutableStateOf(productToEdit?.stock?.toString() ?: "") }
 
+    var commission by remember { mutableStateOf(productToEdit?.commissionPerItem?.toString() ?: "0") }
+    var wholesalePrice by remember { mutableStateOf(productToEdit?.wholesalePrice?.toString() ?: "0") }
+    var wholesaleMinQty by remember { mutableStateOf(productToEdit?.wholesaleMinQty?.toString() ?: "0") }
+    var expiry by remember { mutableStateOf(productToEdit?.expiryDate ?: 0L) }
+    var isService by remember { mutableStateOf(productToEdit?.isService ?: false) }
+    var isCombo by remember { mutableStateOf(productToEdit?.isCombo ?: false) }
+
     val askosDraft by AskosNavigationBus.productDraft.collectAsStateWithLifecycle()
     LaunchedEffect(askosDraft) {
         if (productToEdit == null && (askosDraft.isActive || askosDraft.shouldSave)) {
@@ -144,13 +151,6 @@ fun ProductFormBottomSheet(
             }
         }
     }
-
-    var commission by remember { mutableStateOf(productToEdit?.commissionPerItem?.toString() ?: "0") }
-    var wholesalePrice by remember { mutableStateOf(productToEdit?.wholesalePrice?.toString() ?: "0") }
-    var wholesaleMinQty by remember { mutableStateOf(productToEdit?.wholesaleMinQty?.toString() ?: "0") }
-    var expiry by remember { mutableStateOf(productToEdit?.expiryDate ?: 0L) }
-    var isService by remember { mutableStateOf(productToEdit?.isService ?: false) }
-    var isCombo by remember { mutableStateOf(productToEdit?.isCombo ?: false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var scanningVariantIndex by remember { mutableStateOf<Int?>(null) }
 
