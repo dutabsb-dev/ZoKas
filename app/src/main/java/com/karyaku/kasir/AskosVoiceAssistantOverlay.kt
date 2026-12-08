@@ -54,7 +54,7 @@ fun AskosAssistantHost(
     isDialogOpen: Boolean,
     isFloatingActive: Boolean,
     showQuickFloatingShortcut: Boolean,
-    products: List<ProductEntity>,
+    storeContext: AskosStoreContext,
     cartItemCount: Int,
     language: String = "id",
     onOpenDialog: () -> Unit,
@@ -84,7 +84,7 @@ fun AskosAssistantHost(
     var floatingOffsetX by remember { mutableFloatStateOf(0f) }
     var floatingOffsetY by remember { mutableFloatStateOf(0f) }
 
-    val latestProducts by rememberUpdatedState(products)
+    val latestStoreContext by rememberUpdatedState(storeContext)
     val latestOnAction by rememberUpdatedState(onAction)
     val latestContinuous by rememberUpdatedState(continuousSellMode)
     val latestLang by rememberUpdatedState(activeLang)
@@ -124,7 +124,7 @@ fun AskosAssistantHost(
         lastTranscript = hypotheses.first()
         askosState = AskosState.THINKING
 
-        val action = AskosVoicePosEngine.parseHypotheses(hypotheses, latestProducts, latestLang)
+        val action = AskosVoicePosEngine.parseHypotheses(hypotheses, latestStoreContext, latestLang)
         latestOnAction(action)
 
         val shouldKeepListening = latestContinuous && when (action) {
@@ -132,7 +132,10 @@ fun AskosAssistantHost(
             is AskosPosAction.OpenCart,
             is AskosPosAction.AddItemToCart,
             is AskosPosAction.AddMultipleItemsToCart,
-            is AskosPosAction.RemoveItemFromCart -> true
+            is AskosPosAction.RemoveItemFromCart,
+            is AskosPosAction.SetDiscount,
+            is AskosPosAction.SelectCustomer,
+            is AskosPosAction.SetOrderTypeOrTable -> true
             else -> false
         }
 
@@ -142,8 +145,13 @@ fun AskosAssistantHost(
             is AskosPosAction.AddItemToCart -> action.spokenReply
             is AskosPosAction.AddMultipleItemsToCart -> action.spokenReply
             is AskosPosAction.RemoveItemFromCart -> action.spokenReply
+            is AskosPosAction.SetDiscount -> action.spokenReply
+            is AskosPosAction.SelectCustomer -> action.spokenReply
+            is AskosPosAction.HoldCurrentOrder -> action.spokenReply
+            is AskosPosAction.SetOrderTypeOrTable -> action.spokenReply
             is AskosPosAction.OpenCheckout -> action.spokenReply
             is AskosPosAction.NavigateMenu -> action.spokenReply
+            is AskosPosAction.SpeakOnlyInfo -> action.spokenReply
             is AskosPosAction.NotUnderstood -> action.spokenReply
         }
         speakReply(reply, autoRestartListening = shouldKeepListening)
@@ -411,7 +419,7 @@ fun AskosAssistantHost(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("Keranjang baru", "Ke thermal printer", "Bayar tunai", "Tutup kasir").forEach { quickCmd ->
+                        listOf("Keranjang baru", "Omzet hari ini?", "Stok menipis?", "Ke thermal printer").forEach { quickCmd ->
                             AssistChip(
                                 onClick = {
                                     onMinimizeToFloating()

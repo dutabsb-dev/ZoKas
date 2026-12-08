@@ -1096,14 +1096,41 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                 StockTransferDialog(viewModel = viewModel, currentUser = currentUser, onDismiss = { showStockTransferDialog = false })
             }
 
+            val allCustomersForAskos by viewModel.customers.collectAsStateWithLifecycle()
+            val allExpensesForAskos by viewModel.expenses.collectAsStateWithLifecycle()
+            val bestSellersForAskos by viewModel.bestSellers.collectAsStateWithLifecycle()
             val branchProductsForAskos = remember(allProductsForAlerts, currentBranchIdForAlerts) {
                 allProductsForAlerts.filter { it.branchId == currentBranchIdForAlerts }
+            }
+            val canAskosViewReports = currentUser.role == "OWNER" ||
+                currentUser.role == "SUPERVISOR" ||
+                (currentUser.role == "CASHIER" && featureConfig.cashierCanViewOmzet)
+            val askosStoreContext = remember(
+                branchProductsForAskos,
+                transactions,
+                allCustomersForAskos,
+                allExpensesForAskos,
+                bestSellersForAskos,
+                currentCartForAskos,
+                currentBranchIdForAlerts,
+                canAskosViewReports
+            ) {
+                AskosStoreContext(
+                    products = branchProductsForAskos,
+                    transactions = transactions,
+                    customers = allCustomersForAskos,
+                    expenses = allExpensesForAskos,
+                    bestSellers = bestSellersForAskos,
+                    cart = currentCartForAskos,
+                    currentBranchId = currentBranchIdForAlerts,
+                    canViewReports = canAskosViewReports
+                )
             }
             AskosAssistantHost(
                 isDialogOpen = showAskosDialog,
                 isFloatingActive = isAskosFloatingActive,
                 showQuickFloatingShortcut = hideTopHeader, // Muncul otomatis saat di layar Keranjang HP
-                products = branchProductsForAskos,
+                storeContext = askosStoreContext,
                 cartItemCount = currentCartForAskos.size,
                 language = language,
                 onOpenDialog = { showAskosDialog = true },
@@ -1133,20 +1160,45 @@ val allProductsForAlerts by viewModel.products.collectAsStateWithLifecycle()
                             posActionTrigger = "ASKOS_OPEN_CART"
                         }
                         is AskosPosAction.AddItemToCart -> {
-                            viewModel.addToCart(action.product, "", action.quantity)
+                            viewModel.addToCart(action.product, action.variation, action.quantity)
                             selectedTab = 0
                             posActionTrigger = "ASKOS_OPEN_CART"
                         }
                         is AskosPosAction.AddMultipleItemsToCart -> {
                             action.items.forEach { parsed ->
-                                viewModel.addToCart(parsed.product, "", parsed.quantity)
+                                viewModel.addToCart(parsed.product, parsed.variation, parsed.quantity)
                             }
                             selectedTab = 0
                             posActionTrigger = "ASKOS_OPEN_CART"
                         }
                         is AskosPosAction.RemoveItemFromCart -> {
-                            viewModel.removeFromCart(action.product, "", action.quantity)
+                            viewModel.removeFromCart(action.product, action.variation, action.quantity)
                         }
+                        is AskosPosAction.SetDiscount -> {
+                            val discVal = if (action.isPercent) {
+                                val cartSub = viewModel.cart.value.sumOf { item ->
+                                    (viewModel.getPriceForVariant(item.product, item.selectedVariation) * item.effectiveQty).toLong()
+                                }
+                                (cartSub * action.amount) / 100L
+                            } else {
+                                action.amount
+                            }
+                            viewModel.setDiscount(discVal.coerceAtLeast(0L))
+                        }
+                        is AskosPosAction.SelectCustomer -> {
+                            viewModel.setCustomer(action.customer)
+                        }
+                        is AskosPosAction.HoldCurrentOrder -> {
+                            if (viewModel.cart.value.isNotEmpty()) {
+                                val custLabel = viewModel.selectedCustomer.value?.name ?: "Pelanggan"
+                                viewModel.saveHoldOrder(custLabel)
+                            }
+                        }
+                        is AskosPosAction.SetOrderTypeOrTable -> {
+                            action.orderType?.let { viewModel.setOrderType(it) }
+                            action.tableName?.let { viewModel.setTable(it) }
+                        }
+                        is AskosPosAction.SpeakOnlyInfo -> { /* Dijawab langsung oleh suara AsKos */ }
                         is AskosPosAction.OpenCheckout -> {
                             selectedTab = 0
                             posActionTrigger = "ASKOS_CHECKOUT"

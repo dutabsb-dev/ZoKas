@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -457,7 +458,78 @@ fun SettingsScreen(
         )
     }
 
+    val listState = rememberLazyListState()
+    var autoExpandFeaturesCard by remember { mutableStateOf(false) }
+    val pendingAskosTarget by AskosNavigationBus.pendingSettingsTarget.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        pendingAskosTarget,
+        allBranches.size,
+        currentUser.role,
+        appModeState,
+        enableHrModule,
+        enableCrmModule,
+        featureConfigState
+    ) {
+        val target = pendingAskosTarget ?: return@LaunchedEffect
+
+        // Bangun daftar urutan item aktif di LazyColumn agar indeks scroll 100% akurat
+        val orderedKeys = buildList {
+            if (allBranches.size > 1) add("BRANCH_BADGE")
+            add("TUTORIAL")
+            if (currentUser.role == "OWNER") add("SETTINGS_FEATURES")
+            add("SETTINGS_THEME")
+            if (currentUser.role == "OWNER" && appModeState != "AWAM") add("BUSINESS_TYPE")
+            add("SETTINGS_USERS")
+            if (appModeState == "STANDAR" || appModeState == "LENGKAP") add("MODULES")
+            if (currentUser.role == "OWNER" && enableHrModule && featureConfigState.hrPayrollEnabled && appModeState == "LENGKAP") add("HR")
+            if (currentUser.role == "OWNER" && enableCrmModule && featureConfigState.crmEnabled && appModeState == "LENGKAP") add("CRM")
+            if (appModeState == "LENGKAP" && featureConfigState.remoteSyncEnabled) {
+                add("OWNER_MONITOR")
+                add("MULTI_DEVICE_SYNC")
+            }
+            add("SETTINGS_PAYMENT")
+            add("SETTINGS_PRINTER")
+            add("SETTINGS_STORE")
+            add("SETTINGS_BACKUP")
+            if ((appModeState == "STANDAR" || appModeState == "LENGKAP") && featureConfigState.reportsAndProfitEnabled) add("AUDIT_LOG")
+            add("LOGOUT")
+        }
+
+        val scrollKey = when (target) {
+            "SETTINGS_TAX" -> "SETTINGS_STORE"
+            else -> target
+        }
+        val targetIdx = orderedKeys.indexOf(scrollKey)
+        if (targetIdx >= 0) {
+            listState.animateScrollToItem(targetIdx)
+        }
+
+        when (target) {
+            "SETTINGS_PRINTER" -> {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+                    pairedPrinters = printerManager.getPairedPrinters()
+                    showPrinterDialog = true
+                } else {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+                }
+            }
+            "SETTINGS_PAYMENT" -> {
+                showPaymentMethodsDialog = true
+            }
+            "SETTINGS_USERS" -> {
+                showUserManagementDialog = true
+            }
+            "SETTINGS_FEATURES" -> {
+                autoExpandFeaturesCard = true
+            }
+        }
+
+        AskosNavigationBus.consumeSettingsSection()
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 2.dp, vertical = 0.dp)
@@ -498,6 +570,7 @@ fun SettingsScreen(
                     config = featureConfigState,
                     settingsManager = settingsManager,
                     language = language,
+                    forceExpand = autoExpandFeaturesCard,
                     onConfigUpdated = { updatedCfg ->
                         FeatureVisibilityManager.syncToSettingsManager(context, settingsManager, updatedCfg)
                         appModeState = settingsManager.appMode
@@ -1600,10 +1673,14 @@ fun SettingsFeatureVisibilityCard(
     config: FeatureVisibilityConfig,
     settingsManager: SettingsManager,
     language: String,
+    forceExpand: Boolean = false,
     onConfigUpdated: (FeatureVisibilityConfig) -> Unit
 ) {
     val context = LocalContext.current
     var isExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(forceExpand) {
+        if (forceExpand) isExpanded = true
+    }
     var showBusinessHelperDialog by remember { mutableStateOf(false) }
     var showQuestionnairePopup by remember { mutableStateOf(false) }
 

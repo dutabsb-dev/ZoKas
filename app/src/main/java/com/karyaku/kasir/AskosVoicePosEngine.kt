@@ -1,6 +1,10 @@
 package com.karyaku.kasir
 
+import com.karyaku.kasir.data.local.CustomerEntity
+import com.karyaku.kasir.data.local.ExpenseEntity
 import com.karyaku.kasir.data.local.ProductEntity
+import com.karyaku.kasir.data.local.TransactionEntity
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -8,7 +12,23 @@ import kotlin.math.min
 data class AskosParsedCartItem(
     val product: ProductEntity,
     val quantity: Double,
-    val unitLabel: String
+    val unitLabel: String,
+    val variation: String = ""
+)
+
+/**
+ * Snapshot data toko real-time agar AsKos dapat menjawab pertanyaan omzet, laba,
+ * stok menipis, barang terlaris, piutang/bon, cek harga, pelanggan, & keranjang secara 100% offline.
+ */
+data class AskosStoreContext(
+    val products: List<ProductEntity>,
+    val transactions: List<TransactionEntity> = emptyList(),
+    val customers: List<CustomerEntity> = emptyList(),
+    val expenses: List<ExpenseEntity> = emptyList(),
+    val bestSellers: List<BestSellerData> = emptyList(),
+    val cart: List<CartItem> = emptyList(),
+    val currentBranchId: Long = 1L,
+    val canViewReports: Boolean = true
 )
 
 /**
@@ -22,10 +42,10 @@ sealed class AskosPosAction {
         val product: ProductEntity,
         val quantity: Double,
         val unitLabel: String,
-        val spokenReply: String
+        val spokenReply: String,
+        val variation: String = ""
     ) : AskosPosAction()
 
-    /** Mendukung ucapan banyak item sekaligus: "Ayam 5,5 Kg dan gula 2 kilo" */
     data class AddMultipleItemsToCart(
         val items: List<AskosParsedCartItem>,
         val spokenReply: String
@@ -34,6 +54,26 @@ sealed class AskosPosAction {
     data class RemoveItemFromCart(
         val product: ProductEntity,
         val quantity: Double,
+        val spokenReply: String,
+        val variation: String = ""
+    ) : AskosPosAction()
+
+    data class SetDiscount(
+        val amount: Long,
+        val isPercent: Boolean,
+        val spokenReply: String
+    ) : AskosPosAction()
+
+    data class SelectCustomer(
+        val customer: CustomerEntity,
+        val spokenReply: String
+    ) : AskosPosAction()
+
+    data class HoldCurrentOrder(val spokenReply: String) : AskosPosAction()
+
+    data class SetOrderTypeOrTable(
+        val orderType: String? = null,
+        val tableName: String? = null,
         val spokenReply: String
     ) : AskosPosAction()
 
@@ -48,52 +88,40 @@ sealed class AskosPosAction {
         val spokenReply: String
     ) : AskosPosAction()
 
+    /** Jawaban informatif (omzet, laba, stok menipis, cek harga, panduan ZoKas) */
+    data class SpeakOnlyInfo(val spokenReply: String) : AskosPosAction()
+
     data class NotUnderstood(val spokenReply: String) : AskosPosAction()
 }
 
 /**
- * Mesin NLP + AI Fonetik Lokal + Bahasa Daerah Indonesia untuk AsKos (Upgrade 11)
- * Mendukung: Indonesia, Jawa, Sunda, Madura, Melayu, Minang, Betawi, Banjar, Manado, Ambon, Bali, Inggris.
+ * Mesin NLP + AI Fonetik Lokal + Business Intelligence Offline untuk AsKos (Max Intelligence)
+ * Mendukung: Indonesia, Jawa, Sunda, Madura, Melayu, Minang, Betawi, Banjar, Bali, Inggris.
  */
 object AskosVoicePosEngine {
 
-    // Kamus angka multi-bahasa daerah Indonesia + pecahan umum pasar
     private val numberWords = mapOf(
-        // Pecahan
         "setengah" to "0.5", "separuh" to "0.5", "separo" to "0.5", "satengah" to "0.5", "satengnga" to "0.5", "half" to "0.5",
         "seperempat" to "0.25", "seprapat" to "0.25", "saparapat" to "0.25", "quarter" to "0.25",
         "tiga perempat" to "0.75",
-        // 1
         "satu" to "1", "siji" to "1", "setunggal" to "1", "hiji" to "1", "settong" to "1",
         "ciek" to "1", "besik" to "1", "se" to "1", "sak" to "1", "sa" to "1", "one" to "1",
-        // 2
         "dua" to "2", "loro" to "2", "kalih" to "2", "duwa" to "2", "duo" to "2", "two" to "2",
-        // 3
         "tiga" to "3", "telu" to "3", "tilu" to "3", "tello" to "3", "tigo" to "3", "three" to "3",
-        // 4
         "empat" to "4", "papat" to "4", "sekawan" to "4", "opat" to "4", "empa" to "4", "ampek" to "4", "pat" to "4", "four" to "4",
-        // 5
         "lima" to "5", "limo" to "5", "gangsal" to "5", "lema" to "5", "five" to "5",
-        // 6
         "enam" to "6", "nem" to "6", "genep" to "6", "ennem" to "6", "anam" to "6", "six" to "6",
-        // 7
         "tujuh" to "7", "pitu" to "7", "peto" to "7", "tujuah" to "7", "seven" to "7",
-        // 8
         "delapan" to "8", "wolu" to "8", "dalapan" to "8", "ballu" to "8", "salapan" to "8", "eight" to "8",
-        // 9
-        "sembilan" to "9", "sanga" to "9", "songo" to "9", "salapan" to "9", "nine" to "9",
-        // 10
+        "sembilan" to "9", "sanga" to "9", "songo" to "9", "nine" to "9",
         "sepuluh" to "10", "sedasa" to "10", "sapuluh" to "10", "sapolo" to "10", "sapuluah" to "10", "ten" to "10",
-        // Belasan & puluhan umum
         "sebelas" to "11", "sewelas" to "11", "sabelas" to "11",
         "duabelas" to "12", "rolas" to "12", "selusin" to "12", "lusin" to "12",
         "limabelas" to "15", "limolas" to "15",
         "duapuluh" to "20", "rongpuluh" to "20"
     )
 
-    // Normalisasi sinonim perintah bahasa daerah -> kata baku internal
     private val regionalPhraseMap = listOf(
-        // Keranjang baru
         "kranjang anyar" to "keranjang baru",
         "karanjang anyar" to "keranjang baru",
         "pesenan anyar" to "keranjang baru",
@@ -104,13 +132,14 @@ object AskosVoicePosEngine {
         "gawe anyar" to "keranjang baru",
         "damel anyar" to "keranjang baru",
         "new cart" to "keranjang baru",
-        // Buka keranjang
+        "kosongkan keranjang" to "keranjang baru",
+        "hapus semua keranjang" to "keranjang baru",
+        "reset keranjang" to "keranjang baru",
         "bukak kranjang" to "buka keranjang",
         "buka kranjang" to "buka keranjang",
         "delok kranjang" to "buka keranjang",
         "tingali karanjang" to "buka keranjang",
         "liat keranjang" to "buka keranjang",
-        // Bayar
         "mbayar" to "bayar",
         "mayar" to "bayar",
         "majar" to "bayar",
@@ -122,18 +151,24 @@ object AskosVoicePosEngine {
         "kiuris" to "qris",
         "utang" to "bon",
         "ngutang" to "bon",
-        // Tutup kasir / Laporan / Printer
         "tutup toko" to "tutup kasir",
         "tutup buku" to "tutup kasir",
         "delok omzet" to "lihat omzet",
         "ndelok omzet" to "lihat omzet",
         "tingali omzet" to "lihat omzet",
-        "cek omset" to "lihat omzet",
+        "cek omset" to "berapa omzet",
         "omset" to "omzet",
+        "piro" to "berapa",
+        "pira" to "berapa",
+        "sabaraha" to "berapa",
+        "barampa" to "berapa",
+        "regone" to "harga",
+        "regane" to "harga",
+        "pangaos" to "harga",
+        "argana" to "harga",
         "nyitak struk" to "cetak struk",
         "nyetak struk" to "cetak struk",
         "print struk" to "cetak struk",
-        // Hapus / Kurangi
         "busak" to "hapus",
         "apus" to "hapus",
         "hapuskeun" to "hapus",
@@ -143,7 +178,6 @@ object AskosVoicePosEngine {
         "kurangin" to "kurangi",
         "korang" to "kurangi",
         "sudanen" to "kurangi",
-        // Tambah / Beli
         "tambahke" to "tambah",
         "tambahkeun" to "tambah",
         "tambahin" to "tambah",
@@ -156,7 +190,13 @@ object AskosVoicePosEngine {
         "meser" to "beli",
         "meuli" to "beli",
         "melle" to "beli",
-        "bali" to "beli"
+        "bali" to "beli",
+        "potongan" to "diskon",
+        "bungkus" to "take away",
+        "bawa pulang" to "take away",
+        "makan di sini" to "dine in",
+        "makan di tempat" to "dine in",
+        "antar" to "delivery"
     )
 
     private val unitKeywords = listOf(
@@ -167,13 +207,9 @@ object AskosVoicePosEngine {
 
     private val multiItemSplitRegex = Regex("\\s+(dan|sama|karo|lan|sareng|jeung|ban|plus|terus|lalu)\\s+")
 
-    /**
-     * Evaluasi banyak kandidat transkripsi (N-best hypotheses) dari SpeechRecognizer / AI STT.
-     * Memilih kandidat yang paling akurat cocok dengan perintah POS atau katalog produk.
-     */
     fun parseHypotheses(
         hypotheses: List<String>,
-        products: List<ProductEntity>,
+        storeContext: AskosStoreContext,
         langCode: String = "id"
     ): AskosPosAction {
         val validCandidates = hypotheses.map { it.trim() }.filter { it.isNotBlank() }
@@ -185,10 +221,15 @@ object AskosVoicePosEngine {
         var bestPriority = -1
 
         for (candidate in validCandidates) {
-            val action = parseSingleCommand(candidate, products, langCode)
+            val action = parseSingleCommand(candidate, storeContext, langCode)
             val priority = when (action) {
                 is AskosPosAction.OpenNewCart -> 100
-                is AskosPosAction.OpenCheckout -> 95
+                is AskosPosAction.OpenCheckout -> 96
+                is AskosPosAction.SpeakOnlyInfo -> 94
+                is AskosPosAction.SetDiscount -> 93
+                is AskosPosAction.SelectCustomer -> 92
+                is AskosPosAction.HoldCurrentOrder -> 91
+                is AskosPosAction.SetOrderTypeOrTable -> 91
                 is AskosPosAction.NavigateMenu -> 90
                 is AskosPosAction.AddMultipleItemsToCart -> 88
                 is AskosPosAction.AddItemToCart -> 85
@@ -200,32 +241,52 @@ object AskosVoicePosEngine {
                 bestPriority = priority
                 bestAction = action
             }
-            if (priority >= 85) break // Sudah sangat yakin
+            if (priority >= 88) break
         }
 
         return bestAction ?: AskosPosAction.NotUnderstood(localizedReply(langCode, "unclear"))
     }
 
-    /** Wrapper kompatibilitas untuk input 1 string */
+    /** Wrapper kompatibilitas lama */
+    fun parseHypotheses(
+        hypotheses: List<String>,
+        products: List<ProductEntity>,
+        langCode: String = "id"
+    ): AskosPosAction {
+        return parseHypotheses(hypotheses, AskosStoreContext(products = products), langCode)
+    }
+
     fun parseCommand(
         rawTranscript: String,
         products: List<ProductEntity>,
         langCode: String = "id"
     ): AskosPosAction {
-        return parseHypotheses(listOf(rawTranscript), products, langCode)
+        return parseHypotheses(listOf(rawTranscript), AskosStoreContext(products = products), langCode)
     }
 
     private fun parseSingleCommand(
         rawTranscript: String,
-        products: List<ProductEntity>,
+        ctx: AskosStoreContext,
         langCode: String
     ): AskosPosAction {
         val cleaned = normalizeText(rawTranscript)
         if (cleaned.isBlank()) {
+            val rawLow = rawTranscript.lowercase(Locale("id", "ID")).trim()
+            if (rawLow.contains("askos") || rawLow.contains("as kos") || rawLow.contains("halo") || rawLow.contains("hai") || rawLow.contains("hei")) {
+                return AskosPosAction.SpeakOnlyInfo(buildTimeGreeting(langCode))
+            }
             return AskosPosAction.NotUnderstood(localizedReply(langCode, "unclear"))
         }
 
-        // 1. Perintah Keranjang Baru
+        val products = ctx.products
+
+        // 0. Pertanyaan Kemampuan & Bantuan Cara Pakai ZoKas (Knowledge Base Offline)
+        handleKnowledgeBaseQuery(cleaned)?.let { return it }
+
+        // 1. Business Intelligence Real-Time (Omzet, Laba, Terlaris, Stok Menipis, Expired, Bon, Cek Harga/Stok, Total Keranjang)
+        handleBusinessIntelligenceQuery(cleaned, ctx)?.let { return it }
+
+        // 2. Perintah Keranjang Baru / Reset
         if (cleaned.contains("keranjang baru") ||
             cleaned.contains("pesanan baru") ||
             cleaned.contains("transaksi baru") ||
@@ -235,13 +296,74 @@ object AskosVoicePosEngine {
             return AskosPosAction.OpenNewCart(localizedReply(langCode, "new_cart"))
         }
 
-        // 2. Perintah Buka Keranjang
+        // 3. Parkir / Tahan Pesanan Saat Ini
+        if (cleaned == "parkir" || cleaned.contains("parkir pesanan ini") || cleaned.contains("tahan pesanan") || cleaned.contains("simpan pesanan")) {
+            return if (ctx.cart.isEmpty()) {
+                AskosPosAction.SpeakOnlyInfo("Keranjang masih kosong, belum ada pesanan yang bisa diparkir.")
+            } else {
+                AskosPosAction.HoldCurrentOrder("Siap! Pesanan saat ini sudah saya parkir.")
+            }
+        }
+
+        // 4. Diskon via Suara (cth: "Diskon 5 ribu", "Diskon 10 persen", "Hapus diskon")
+        if (cleaned.contains("diskon")) {
+            if (cleaned.contains("hapus") || cleaned.contains("nol") || cleaned.contains("batal")) {
+                return AskosPosAction.SetDiscount(0L, false, "Baik, diskon sudah saya hapus menjadi nol.")
+            }
+            val pctMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*(persen|%)").find(cleaned)
+            if (pctMatch != null) {
+                val pct = pctMatch.groupValues[1].toDoubleOrNull()?.toLong() ?: 0L
+                if (pct in 1..100) {
+                    return AskosPosAction.SetDiscount(pct, true, "Siap, diskon $pct persen diterapkan ke keranjang.")
+                }
+            }
+            val amt = extractMoneyAmount(cleaned)
+            if (amt != null && amt > 0L) {
+                return AskosPosAction.SetDiscount(amt, false, "Siap, diskon ${formatRupiahSpoken(amt)} diterapkan.")
+            }
+        }
+
+        // 5. Pilih Pelanggan via Suara (cth: "Pelanggan Budi", "Atas nama Siti")
+        if (cleaned.startsWith("pelanggan ") || cleaned.startsWith("atas nama ") || cleaned.startsWith("member ")) {
+            val nameQuery = cleaned
+                .replace(Regex("^(pelanggan|atas nama|member)\\s+"), "")
+                .trim()
+            val matchedCustomer = findBestCustomerMatch(nameQuery, ctx.customers)
+            return if (matchedCustomer != null) {
+                AskosPosAction.SelectCustomer(matchedCustomer, "Siap, pelanggan ${matchedCustomer.name} sudah dipilih.")
+            } else {
+                AskosPosAction.SpeakOnlyInfo("Maaf, pelanggan '$nameQuery' belum terdaftar di data pelanggan.")
+            }
+        }
+
+        // 6. Tipe Pesanan & Nomor Meja via Suara
+        if (cleaned.contains("take away") || cleaned.contains("dine in") || cleaned.contains("delivery") || cleaned.startsWith("meja ")) {
+            val orderType = when {
+                cleaned.contains("take away") -> "Take-Away"
+                cleaned.contains("delivery") -> "Delivery"
+                cleaned.contains("dine in") -> "Dine-In"
+                else -> null
+            }
+            val tableMatch = Regex("meja\\s+(\\w+)").find(cleaned)
+            val tableName = tableMatch?.let { "Meja ${it.groupValues[1].uppercase(Locale.ROOT)}" }
+            if (orderType != null || tableName != null) {
+                val reply = buildString {
+                    append("Siap")
+                    if (orderType != null) append(", tipe pesanan diubah ke $orderType")
+                    if (tableName != null) append(", $tableName dipilih")
+                    append(".")
+                }
+                return AskosPosAction.SetOrderTypeOrTable(orderType, tableName, reply)
+            }
+        }
+
+        // 7. Perintah Buka Keranjang
         if (cleaned == "keranjang" || cleaned.contains("buka keranjang") || cleaned.contains("lihat keranjang")) {
             return AskosPosAction.OpenCart(localizedReply(langCode, "open_cart"))
         }
 
-        // 3. Perintah Bayar / Checkout
-        if (cleaned.startsWith("bayar") || cleaned.contains("checkout") || cleaned.contains("selesai pesan") || cleaned.contains("totalnya")) {
+        // 8. Perintah Bayar / Checkout
+        if (cleaned.startsWith("bayar") || cleaned.contains("checkout") || cleaned.contains("selesai pesan")) {
             val method = when {
                 cleaned.contains("qris") -> "QRIS"
                 cleaned.contains("transfer") || cleaned.contains("bank") -> "Bank Transfer"
@@ -251,16 +373,15 @@ object AskosVoicePosEngine {
             }
             val cashAmount = extractMoneyAmount(cleaned)
             val reply = when {
-                method != null && cashAmount != null -> "Siap, bayar $method sebesar Rp $cashAmount."
+                method != null && cashAmount != null -> "Siap, bayar $method sebesar ${formatRupiahSpoken(cashAmount)}."
                 method != null -> "Siap, saya buka pembayaran $method."
                 else -> localizedReply(langCode, "checkout")
             }
             return AskosPosAction.OpenCheckout(method, cashAmount, reply)
         }
 
-        // 4. Navigasi Lengkap Seluruh Menu ZoKas (Kasir, Produk, Laporan, Dapur, & Sub-menu Pengaturan)
+        // 9. Navigasi Lengkap Seluruh Menu ZoKas (Kasir, Produk, Laporan, Dapur, & Sub-menu Pengaturan)
         when {
-            // Sub-menu Pengaturan (Deep-Link)
             cleaned.contains("printer") || cleaned.contains("thermal") || cleaned.contains("bluetooth") || cleaned.contains("cetak struk") ->
                 return AskosPosAction.NavigateMenu("SETTINGS_PRINTER", "Siap, saya langsung buka pengaturan Thermal Printer.")
             cleaned.contains("hak akses") || cleaned.contains("manajemen akun") || cleaned.contains("tambah kasir") || cleaned.contains("akun kasir") || cleaned.contains("karyawan") || cleaned.contains("pegawai") ->
@@ -280,7 +401,6 @@ object AskosVoicePosEngine {
             cleaned.contains("pengaturan") || cleaned.contains("setting") || cleaned.contains("setelan") ->
                 return AskosPosAction.NavigateMenu("TAB_SETTINGS", "Siap, saya buka halaman Pengaturan.")
 
-            // Aksi Cepat Kasir
             cleaned.contains("tutup kasir") || cleaned.contains("tutup shift") ->
                 return AskosPosAction.NavigateMenu("CLOSE_SHIFT", "Baik, saya buka menu Tutup Kasir.")
             cleaned.contains("target shift") || cleaned.contains("target omzet") ->
@@ -289,7 +409,7 @@ object AskosVoicePosEngine {
                 return AskosPosAction.NavigateMenu("DRAWER", "Baik, saya buka konfirmasi Laci Kasir.")
             cleaned.contains("kas masuk") || cleaned.contains("kas keluar") || cleaned.contains("arus kas") ->
                 return AskosPosAction.NavigateMenu("CASHFLOW", "Siap, saya buka menu Kas Masuk dan Keluar.")
-            cleaned.contains("pesanan parkir") || cleaned.contains("parkir pesanan") || cleaned.contains("hold order") ->
+            cleaned.contains("pesanan parkir") || cleaned.contains("hold order") ->
                 return AskosPosAction.NavigateMenu("HOLD", "Baik, saya buka daftar Pesanan Parkir.")
             cleaned.contains("gabung meja") ->
                 return AskosPosAction.NavigateMenu("MERGE", "Siap, saya buka menu Gabung Meja.")
@@ -300,7 +420,6 @@ object AskosVoicePosEngine {
             cleaned.contains("katalog") || cleaned.contains("daftar barang") || cleaned.contains("halaman kasir") ->
                 return AskosPosAction.NavigateMenu("TAB_POS_CATALOG", "Siap, saya tampilkan katalog produk kasir.")
 
-            // Tab Utama Lainnya
             cleaned.contains("omzet") || cleaned.contains("laporan") || cleaned.contains("riwayat transaksi") || cleaned.contains("laba") ->
                 return AskosPosAction.NavigateMenu("TAB_REPORTS", "Siap, saya buka halaman Laporan.")
             cleaned.contains("barcode") || cleaned.contains("kelola produk") || cleaned.contains("tab produk") || cleaned.contains("stok barang") ->
@@ -311,10 +430,10 @@ object AskosVoicePosEngine {
                 return AskosPosAction.NavigateMenu("OPEN_TUTORIAL", "Baik, saya buka Pusat Panduan dan Tutorial ZoKas.")
         }
 
-        // 5. Cek apakah perintah hapus/kurangi
+        // 10. Cek apakah perintah hapus/kurangi
         val isRemove = cleaned.startsWith("hapus") || cleaned.startsWith("kurangi") || cleaned.startsWith("batal")
 
-        // 6. Cek Multi-Item sekaligus (cth: "Ayam 5,5 Kg dan gula 2 kilo")
+        // 11. Multi-Item sekaligus (cth: "Ayam 5,5 Kg dan gula 2 kilo")
         if (!isRemove && multiItemSplitRegex.containsMatchIn(cleaned)) {
             val segments = cleaned.split(multiItemSplitRegex).map { it.trim() }.filter { it.isNotBlank() }
             if (segments.size >= 2) {
@@ -323,14 +442,16 @@ object AskosVoicePosEngine {
                     val (q, u, query) = extractQuantityUnitAndName(seg)
                     val matched = findBestProductMatch(query, products)
                     if (matched != null) {
-                        parsedItems.add(AskosParsedCartItem(matched, q, u))
+                        val variant = detectVariantForProduct(query, matched)
+                        parsedItems.add(AskosParsedCartItem(matched, q, u, variant))
                     }
                 }
                 if (parsedItems.size >= 2) {
                     val summary = parsedItems.joinToString(", ") { item ->
                         val qs = formatQty(item.quantity)
                         val ut = if (item.unitLabel.isNotBlank()) " ${item.unitLabel}" else ""
-                        "${item.product.name} $qs$ut"
+                        val vt = if (item.variation.isNotBlank()) " (${item.variation})" else ""
+                        "${item.product.name}$vt $qs$ut"
                     }
                     return AskosPosAction.AddMultipleItemsToCart(
                         items = parsedItems,
@@ -340,31 +461,420 @@ object AskosVoicePosEngine {
             }
         }
 
-        // 7. Parsing Single Item + Qty desimal
+        // 12. Single Item + Qty desimal + Deteksi Varian Otomatis
         val (qty, unit, itemQuery) = extractQuantityUnitAndName(cleaned)
         val matchedProduct = findBestProductMatch(itemQuery, products)
 
         if (matchedProduct != null) {
+            val matchedVariant = detectVariantForProduct(itemQuery, matchedProduct)
             val qtyStr = formatQty(qty)
             val unitText = if (unit.isNotBlank()) " $unit" else ""
+            val varText = if (matchedVariant.isNotBlank()) " varian $matchedVariant" else ""
 
             return if (isRemove) {
                 AskosPosAction.RemoveItemFromCart(
                     product = matchedProduct,
                     quantity = qty,
-                    spokenReply = "Oke, ${matchedProduct.name} dikurangi $qtyStr$unitText."
+                    spokenReply = "Oke, ${matchedProduct.name}$varText dikurangi $qtyStr$unitText.",
+                    variation = matchedVariant
                 )
             } else {
                 AskosPosAction.AddItemToCart(
                     product = matchedProduct,
                     quantity = qty,
                     unitLabel = unit,
-                    spokenReply = "Siap, ${matchedProduct.name} $qtyStr$unitText ditambahkan ke keranjang."
+                    spokenReply = "Siap, ${matchedProduct.name}$varText $qtyStr$unitText ditambahkan ke keranjang.",
+                    variation = matchedVariant
                 )
             }
         }
 
-        return AskosPosAction.NotUnderstood("Maaf, produk '$itemQuery' belum ketemu di daftar barang. Coba sebutkan lagi ya.")
+        // 13. Lapisan Basa-basi (Small Talk) — Prioritas di bawah transaksi & produk agar tidak mengganggu jualan
+        handleSmallTalkQuery(cleaned, langCode)?.let { return it }
+
+        return AskosPosAction.NotUnderstood("Maaf, saya belum menemukan produk atau menu '$itemQuery'. Coba ucapkan lagi ya.")
+    }
+
+    /**
+     * Mesin Business Intelligence Real-Time Offline
+     */
+    private fun handleBusinessIntelligenceQuery(cleaned: String, ctx: AskosStoreContext): AskosPosAction? {
+        val isQuestion = cleaned.contains("berapa") || cleaned.contains("apa") ||
+            cleaned.contains("cek ") || cleaned.contains("info ") || cleaned.contains("ada ") ||
+            cleaned.contains("siapa") || cleaned.contains("totalnya") || cleaned.contains("ringkasan")
+
+        // A. Total / Isi Keranjang Saat Ini
+        if (cleaned.contains("total keranjang") || cleaned.contains("isi keranjang") || cleaned == "totalnya" || cleaned.contains("berapa total")) {
+            if (ctx.cart.isEmpty()) {
+                return AskosPosAction.SpeakOnlyInfo("Keranjang belanja saat ini masih kosong.")
+            }
+            val totalCart = ctx.cart.sumOf { item ->
+                val price = if (item.product.wholesaleMinQty > 0 && item.quantity >= item.product.wholesaleMinQty && item.product.wholesalePrice > 0) {
+                    item.product.wholesalePrice
+                } else {
+                    item.product.price
+                }
+                (price * item.effectiveQty).toLong()
+            }
+            val itemNames = ctx.cart.take(4).joinToString(", ") { "${it.product.name} ${formatQty(it.effectiveQty)}" }
+            val extra = if (ctx.cart.size > 4) " dan ${ctx.cart.size - 4} item lainnya" else ""
+            return AskosPosAction.SpeakOnlyInfo(
+                "Di keranjang ada ${ctx.cart.size} jenis barang: $itemNames$extra. Total sementara ${formatRupiahSpoken(totalCart)}."
+            )
+        }
+
+        // B. Cek Harga atau Stok Produk Tertentu (cth: "Harga ayam berapa", "Cek stok gula")
+        if (cleaned.contains("harga ") || cleaned.contains("cek harga") || (cleaned.contains("stok ") && isQuestion)) {
+            val query = cleaned
+                .replace(Regex("\\b(berapa|cek|info|harga|harganya|stok|stoknya|sisa|barang|produk|saat|ini|sekarang)\\b"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (query.isNotBlank()) {
+                val prod = findBestProductMatch(query, ctx.products)
+                if (prod != null) {
+                    val stockInfo = if (prod.isService) "layanan jasa tanpa stok" else "sisa stok ${prod.stock}"
+                    return AskosPosAction.SpeakOnlyInfo(
+                        "${prod.name} harganya ${formatRupiahSpoken(prod.price)}, dengan $stockInfo."
+                    )
+                }
+            }
+        }
+
+        // C. Cek Stok Menipis / Habis
+        if (cleaned.contains("stok menipis") || cleaned.contains("stok habis") || cleaned.contains("mau habis") || cleaned.contains("stok sedikit")) {
+            val lowStock = ctx.products.filter { !it.isService && it.stock <= 5 }.sortedBy { it.stock }
+            return if (lowStock.isEmpty()) {
+                AskosPosAction.SpeakOnlyInfo("Aman! Semua stok produk saat ini masih di atas 5.")
+            } else {
+                val topNames = lowStock.take(4).joinToString(", ") { "${it.name} sisa ${it.stock}" }
+                val more = if (lowStock.size > 4) " dan ${lowStock.size - 4} barang lainnya" else ""
+                AskosPosAction.SpeakOnlyInfo("Ada ${lowStock.size} barang stok menipis: $topNames$more.")
+            }
+        }
+
+        // D. Cek Barang Kadaluarsa / Expired
+        if (cleaned.contains("kadaluarsa") || cleaned.contains("kedaluwarsa") || cleaned.contains("expired") || cleaned.contains("exp")) {
+            val now = System.currentTimeMillis()
+            val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+            val expiring = ctx.products.filter { it.expiryDate > 0L && it.expiryDate <= now + sevenDaysMs }
+            return if (expiring.isEmpty()) {
+                AskosPosAction.SpeakOnlyInfo("Bagus! Tidak ada barang yang mendekati tanggal kadaluarsa dalam 7 hari ke depan.")
+            } else {
+                val names = expiring.take(4).joinToString(", ") { it.name }
+                AskosPosAction.SpeakOnlyInfo("Perhatian! Ada ${expiring.size} produk mendekati atau lewat kadaluarsa: $names.")
+            }
+        }
+
+        // E. Cek Piutang / Bon Belum Lunas
+        if (isQuestion && (cleaned.contains("bon") || cleaned.contains("piutang") || cleaned.contains("belum lunas"))) {
+            if (!ctx.canViewReports) {
+                return AskosPosAction.SpeakOnlyInfo("Maaf, akses laporan keuangan belum diaktifkan untuk akun ini.")
+            }
+            val unpaid = ctx.transactions.filter {
+                it.branchId == ctx.currentBranchId &&
+                    (it.status.equals("UNPAID", ignoreCase = true) || it.paymentMethod.equals("BON", ignoreCase = true))
+            }
+            return if (unpaid.isEmpty()) {
+                AskosPosAction.SpeakOnlyInfo("Mantap! Tidak ada transaksi bon yang belum lunas.")
+            } else {
+                val totalBon = unpaid.sumOf { it.totalPrice }
+                AskosPosAction.SpeakOnlyInfo("Ada ${unpaid.size} transaksi bon belum lunas dengan total ${formatRupiahSpoken(totalBon)}.")
+            }
+        }
+
+        // F. Cek Produk Terlaris
+        if (cleaned.contains("paling laris") || cleaned.contains("terlaris") || cleaned.contains("best seller") || cleaned.contains("paling laku")) {
+            if (!ctx.canViewReports) {
+                return AskosPosAction.SpeakOnlyInfo("Maaf, akses laporan belum diaktifkan untuk akun ini.")
+            }
+            return if (ctx.bestSellers.isEmpty()) {
+                AskosPosAction.SpeakOnlyInfo("Belum ada data penjualan yang cukup untuk menentukan produk terlaris.")
+            } else {
+                val top3 = ctx.bestSellers.take(3).mapIndexed { idx, item ->
+                    "${idx + 1}. ${item.productName}"
+                }.joinToString(", ")
+                AskosPosAction.SpeakOnlyInfo("Produk paling laris di toko saat ini adalah: $top3.")
+            }
+        }
+
+        // G. Cek Omzet & Laba Real-Time (Hari ini / Minggu ini / Bulan ini)
+        if (isQuestion && (cleaned.contains("omzet") || cleaned.contains("penjualan") || cleaned.contains("pemasukan") || cleaned.contains("laba") || cleaned.contains("untung") || cleaned.contains("keuntungan"))) {
+            if (!ctx.canViewReports) {
+                return AskosPosAction.SpeakOnlyInfo("Maaf, akun kasir saat ini tidak memiliki izin melihat omzet dan laba.")
+            }
+            val cal = Calendar.getInstance()
+            val periodLabel: String
+            val startMillis: Long
+            when {
+                cleaned.contains("bulan ini") -> {
+                    cal.set(Calendar.DAY_OF_MONTH, 1)
+                    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+                    startMillis = cal.timeInMillis
+                    periodLabel = "bulan ini"
+                }
+                cleaned.contains("minggu ini") -> {
+                    cal.add(Calendar.DAY_OF_YEAR, -6)
+                    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+                    startMillis = cal.timeInMillis
+                    periodLabel = "7 hari terakhir"
+                }
+                else -> {
+                    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+                    startMillis = cal.timeInMillis
+                    periodLabel = "hari ini"
+                }
+            }
+
+            val filteredTx = ctx.transactions.filter {
+                it.branchId == ctx.currentBranchId &&
+                    it.timestamp >= startMillis &&
+                    it.status.equals("SUCCESS", ignoreCase = true)
+            }
+            val omzet = filteredTx.sumOf { it.totalPrice }
+            val grossProfit = filteredTx.sumOf { (it.totalPrice - it.totalCost).coerceAtLeast(0L) }
+            val count = filteredTx.size
+
+            return if (cleaned.contains("laba") || cleaned.contains("untung") || cleaned.contains("keuntungan")) {
+                AskosPosAction.SpeakOnlyInfo(
+                    "Estimasi laba kotor $periodLabel sebesar ${formatRupiahSpoken(grossProfit)} dari $count transaksi dengan total omzet ${formatRupiahSpoken(omzet)}."
+                )
+            } else {
+                AskosPosAction.SpeakOnlyInfo(
+                    "Omzet $periodLabel sebesar ${formatRupiahSpoken(omzet)} dari $count transaksi sukses."
+                )
+            }
+        }
+
+        return null
+    }
+
+    /**
+     * Knowledge Base Offline: Menjawab pertanyaan cara pakai ZoKas secara instan
+     */
+    private fun handleKnowledgeBaseQuery(cleaned: String): AskosPosAction? {
+        if (cleaned.contains("bisa apa") || cleaned.contains("fitur askos") || cleaned.contains("bantu apa")) {
+            return AskosPosAction.SpeakOnlyInfo(
+                "Saya AsKos! Saya bisa bantu tambah barang ke keranjang, atur diskon, pilih pelanggan, cek omzet dan laba hari ini, cek stok menipis, hingga langsung membuka menu seperti Thermal Printer dan Hak Akses Kasir."
+            )
+        }
+        if (cleaned.contains("cara ") || cleaned.contains("gimana ") || cleaned.contains("bagaimana ")) {
+            return when {
+                cleaned.contains("printer") || cleaned.contains("cetak") ->
+                    AskosPosAction.NavigateMenu("SETTINGS_PRINTER", "Untuk menyambungkan printer, nyalakan Bluetooth lalu pilih nama printer di menu Thermal Printer. Saya bukakan sekarang ya.")
+                cleaned.contains("qris") || cleaned.contains("transfer") ->
+                    AskosPosAction.NavigateMenu("SETTINGS_PAYMENT", "Kamu bisa atur QRIS dan rekening bank di menu Metode Pembayaran. Saya arahkan ke sana ya.")
+                cleaned.contains("kasir") || cleaned.contains("karyawan") || cleaned.contains("hak akses") ->
+                    AskosPosAction.NavigateMenu("SETTINGS_USERS", "Akun kasir dan hak aksesnya diatur di Manajemen Akun. Saya bukakan sekarang.")
+                cleaned.contains("backup") || cleaned.contains("cadangkan") ->
+                    AskosPosAction.NavigateMenu("SETTINGS_BACKUP", "Kamu bisa cadangkan database atau ekspor Excel di kartu Backup. Saya arahkan ke sana ya.")
+                cleaned.contains("split bill") || cleaned.contains("pisah nota") ->
+                    AskosPosAction.SpeakOnlyInfo("Untuk pisah nota atau Split Bill, buka keranjang lalu aktifkan saklar Split Bill, centang item yang mau dibayar duluan, lalu tekan Bayar.")
+                else -> null
+            }
+        }
+        return null
+    }
+
+
+    /**
+     * Lapisan Basa-basi (Small Talk) 100% Offline:
+     * Sapaan sesuai jam, tanya kabar, penyemangat jualan, terima kasih, pujian, candaan/pantun,
+     * serta dukungan sapaan Jawa, Sunda, Madura, dan Inggris.
+     */
+    private fun handleSmallTalkQuery(cleaned: String, langCode: String): AskosPosAction? {
+        // A. Sapaan & Salam
+        if (cleaned == "halo" || cleaned == "hai" || cleaned == "hei" || cleaned == "hello" || cleaned == "hi" ||
+            cleaned.contains("selamat pagi") || cleaned.contains("selamat siang") ||
+            cleaned.contains("selamat sore") || cleaned.contains("selamat malam") ||
+            cleaned == "pagi" || cleaned == "siang" || cleaned == "sore" || cleaned == "malam" ||
+            cleaned.contains("assalamualaikum") || cleaned.contains("assalamu'alaikum") ||
+            cleaned.contains("sugeng enjang") || cleaned.contains("sugeng siang") || cleaned.contains("sugeng sonten") ||
+            cleaned.contains("wilujeng enjing") || cleaned.contains("good morning") || cleaned.contains("good afternoon")
+        ) {
+            if (cleaned.contains("assalam")) {
+                return AskosPosAction.SpeakOnlyInfo("Waalaikumsalam warahmatullahi wabarakatuh! Semoga dagangan hari ini berkah dan laris manis ya.")
+            }
+            return AskosPosAction.SpeakOnlyInfo(buildTimeGreeting(langCode))
+        }
+
+        // B. Tanya Kabar (Indonesia, Jawa, Sunda, Madura, Inggris)
+        if (cleaned.contains("apa kabar") || cleaned.contains("gimana kabarnya") || cleaned.contains("kabar kamu") ||
+            cleaned.contains("piye kabare") || cleaned.contains("pripun kabare") ||
+            cleaned.contains("kumaha damang") || cleaned.contains("baramma kabarra") ||
+            cleaned.contains("how are you")
+        ) {
+            val replies = when (langCode) {
+                "jv" -> listOf(
+                    "Alhamdulillah apik banget! Aku siap ngrewangi dodolan dina iki.",
+                    "Sehat lan semangat! Muga-muga tokomu rame terus ya."
+                )
+                "su" -> listOf(
+                    "Alhamdulillah damang pisan! Abdi siap ngabantos icalan dinten ieu.",
+                    "Saé pisan! Mugia tokona laris manis nya."
+                )
+                "mad" -> listOf(
+                    "Alhamdulillah sae! Engkok siap abanto ajhuwalan are sateya."
+                )
+                "en" -> listOf(
+                    "I am doing great and ready to help your store today!"
+                )
+                else -> listOf(
+                    "Alhamdulillah kabar baik dan selalu semangat! Siap bantu jualan hari ini.",
+                    "Luar biasa baik! Baterai semangatku penuh, yuk kita bikin toko laris manis!",
+                    "Sehat dan ceria! Ada pesanan yang mau dicatat?"
+                )
+            }
+            return AskosPosAction.SpeakOnlyInfo(replies.random())
+        }
+
+        // C. Terima Kasih
+        if (cleaned.contains("terima kasih") || cleaned.contains("makasih") || cleaned.contains("thanks") ||
+            cleaned.contains("thank you") || cleaned.contains("matur nuwun") || cleaned.contains("suwun") ||
+            cleaned.contains("hatur nuhun") || cleaned.contains("nuhun") || cleaned.contains("sakalangkong")
+        ) {
+            val replies = when (langCode) {
+                "jv" -> listOf("Sami-sami! Seneng banget bisa ngrewangi.", "Padha-padha! Nek butuh bantuan panggil wae AsKos.")
+                "su" -> listOf("Sami-sami! Resep pisan tiasa ngabantos.", "Sami-sami! Mangga panggil deui upami peryogi.")
+                "mad" -> listOf("Pade-pade! Seneng bisa abanto.")
+                "en" -> listOf("You are very welcome! Happy to help anytime.")
+                else -> listOf(
+                    "Sama-sama! Senang banget bisa bantu kamu.",
+                    "Terima kasih kembali! Semoga rezekinya lancar terus ya.",
+                    "Sama-sama! Kalau butuh apa-apa tinggal panggil AsKos lagi."
+                )
+            }
+            return AskosPosAction.SpeakOnlyInfo(replies.random())
+        }
+
+        // D. Curhat / Semangat Jualan (Sepi, Capek, Lelah, Ngantuk, Ramai)
+        if (cleaned.contains("sepi") || cleaned.contains("belum laku") || cleaned.contains("belum ada pembeli")) {
+            val replies = listOf(
+                "Tenang, rezeki tidak ke mana! Tetap semangat dan senyum, sebentar lagi pasti ramai pembeli.",
+                "Sabar ya, biasanya habis sepi langsung datang rombongan pembeli. Semangat terus!",
+                "Sambil nunggu pembeli, mau aku bantu cek stok barang yang mau habis atau cek omzet?"
+            )
+            return AskosPosAction.SpeakOnlyInfo(replies.random())
+        }
+        if (cleaned.contains("capek") || cleaned.contains("lelah") || cleaned.contains("ngantuk") || cleaned.contains("pegel")) {
+            val replies = listOf(
+                "Wah, semangat ya! Jangan lupa minum air putih dan tarik napas sebentar. Biar AsKos yang bantu catat pesanannya.",
+                "Istirahat sebentar kalau sempat ya. Kamu hebat sudah kerja keras hari ini!",
+                "Capeknya pasti terbayar sama hasil jualan hari ini. Tetap jaga kesehatan ya!"
+            )
+            return AskosPosAction.SpeakOnlyInfo(replies.random())
+        }
+        if (cleaned.contains("ramai") || cleaned.contains("rame banget") || cleaned.contains("laris")) {
+            return AskosPosAction.SpeakOnlyInfo("Alhamdulillah! Semoga makin laris manis dan berkah terus ya. Sebutkan saja pesanannya biar cepat masuk keranjang!")
+        }
+
+        // E. Pujian & Maaf
+        if (cleaned.contains("pintar") || cleaned.contains("pinter") || cleaned.contains("keren") ||
+            cleaned.contains("hebat") || cleaned.contains("bagus") || cleaned.contains("lucu") || cleaned.contains("imut")
+        ) {
+            val replies = listOf(
+                "Hehe, makasih pujiannya! Jadi makin semangat nih bantu jaga kasir.",
+                "Wah, makasih ya! Aku memang dilatih khusus supaya bisa jadi asisten terbaik di ZoKas.",
+                "Hehe, bisa aja! Yuk lanjut bikin jualan makin lancar."
+            )
+            return AskosPosAction.SpeakOnlyInfo(replies.random())
+        }
+        if (cleaned.contains("maaf") || cleaned.contains("sorry") || cleaned.contains("ngapunten") || cleaned.contains("hapunten")) {
+            return AskosPosAction.SpeakOnlyInfo("Santai saja, tidak apa-apa kok! Kita lanjut lagi ya.")
+        }
+
+        // F. Identitas & Lagi Ngapain
+        if (cleaned.contains("kamu siapa") || cleaned.contains("siapa kamu") || cleaned.contains("namamu siapa") || cleaned.contains("burung apa")) {
+            return AskosPosAction.SpeakOnlyInfo(
+                "Aku AsKos, robot burung asisten pintar di aplikasi ZoKas! Tugas utamaku bantu catat pesanan, cek laporan, dan memandu semua menu di tokomu."
+            )
+        }
+        if (cleaned.contains("lagi ngapain") || cleaned.contains("sedang apa") || cleaned.contains("ngapain")) {
+            val replies = listOf(
+                "Lagi standby nunggu perintah kamu nih! Mau catat pesanan atau cek omzet?",
+                "Lagi jaga kasir bareng kamu dong. Ada yang bisa aku bantu?"
+            )
+            return AskosPosAction.SpeakOnlyInfo(replies.random())
+        }
+
+        // G. Hiburan / Pantun / Candaan Ringan
+        if (cleaned.contains("pantun") || cleaned.contains("hibur") || cleaned.contains("jokes") || cleaned.contains("becanda") || cleaned.contains("lucu dong")) {
+            val jokes = listOf(
+                "Beli mangga di pasar pagi, jangan lupa bawa keranjang. Semoga hari ini laris lagi, omzet naik hati pun senang!",
+                "Burung pipit terbang ke awan, hinggap sebentar di pohon jati. Jualan lancar penuh senyuman, pembeli puas datang lagi!",
+                "Kenapa kasir selalu sabar? Karena tiap hari sudah biasa menghadapi banyak kembalian dan perhitungan. Hehe!"
+            )
+            return AskosPosAction.SpeakOnlyInfo(jokes.random())
+        }
+
+        // H. Pamit / Sampai Jumpa
+        if (cleaned.contains("dadah") || cleaned.contains("bye") || cleaned.contains("sampai jumpa") || cleaned.contains("pamit")) {
+            return AskosPosAction.SpeakOnlyInfo("Dadah! Sampai ketemu lagi ya, semoga harimu menyenangkan.")
+        }
+
+        return null
+    }
+
+    private fun buildTimeGreeting(langCode: String): String {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return when (langCode) {
+            "jv" -> when (hour) {
+                in 4..10 -> "Sugeng enjang! Aku AsKos, siap ngrewangi dodolan dina iki."
+                in 11..14 -> "Sugeng siang! Tetep semangat ya, ana pesenan sing arep dicatet?"
+                in 15..17 -> "Sugeng sonten! Muga-muga dodolane laris terus."
+                else -> "Sugeng dalu! Aku AsKos, siap mbantu ngatur tokomu."
+            }
+            "su" -> when (hour) {
+                in 4..10 -> "Wilujeng énjing! Abdi AsKos, siap ngabantos icalan dinten ieu."
+                in 11..14 -> "Wilujeng siang! Aya pesenan anu badé dicatet?"
+                in 15..17 -> "Wilujeng sonten! Mugia daganganana laris manis."
+                else -> "Wilujeng wengi! Abdi AsKos, siap ngabantos."
+            }
+            "mad" -> "Halo! Engkok AsKos, siap abanto ajhuwalan. Badha pesenan?"
+            "en" -> when (hour) {
+                in 4..11 -> "Good morning! I am AsKos, ready to help your store today."
+                in 12..17 -> "Good afternoon! I am AsKos, how can I help you?"
+                else -> "Good evening! I am AsKos, ready to assist you."
+            }
+            else -> when (hour) {
+                in 4..10 -> "Selamat pagi! Aku AsKos. Semoga dagangan hari ini laris manis ya!"
+                in 11..14 -> "Selamat siang! Tetap semangat jualan ya, ada pesanan yang mau dicatat?"
+                in 15..17 -> "Selamat sore! Aku AsKos, siap bantu catat pesanan atau cek omzet."
+                else -> "Selamat malam! Aku AsKos, siap bantu transaksi atau persiapan tutup kasir."
+            }
+        }
+    }
+
+    private fun detectVariantForProduct(query: String, product: ProductEntity): String {
+        if (product.variations.isBlank()) return ""
+        val q = query.lowercase(Locale("id", "ID"))
+        val variantNames = product.variations
+            .replace("|", ",")
+            .split(",")
+            .map { it.split(":").firstOrNull()?.trim().orEmpty() }
+            .filter { it.isNotBlank() }
+
+        return variantNames.firstOrNull { v ->
+            val vl = v.lowercase(Locale("id", "ID"))
+            q.contains(vl) || toIndonesianPhonetic(q).contains(toIndonesianPhonetic(vl))
+        } ?: ""
+    }
+
+    private fun findBestCustomerMatch(query: String, customers: List<CustomerEntity>): CustomerEntity? {
+        if (query.isBlank() || customers.isEmpty()) return null
+        val q = query.lowercase(Locale("id", "ID")).trim()
+        customers.firstOrNull { it.name.lowercase(Locale("id", "ID")) == q }?.let { return it }
+        customers.firstOrNull { it.name.lowercase(Locale("id", "ID")).contains(q) }?.let { return it }
+        val qPh = toIndonesianPhonetic(q)
+        return customers
+            .map { c -> c to max(normalizedSimilarity(q, c.name.lowercase(Locale("id", "ID"))), normalizedSimilarity(qPh, toIndonesianPhonetic(c.name))) }
+            .filter { it.second >= 0.72 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    private fun formatRupiahSpoken(amount: Long): String {
+        val formatted = String.format(Locale("id", "ID"), "%,d", amount).replace(',', '.')
+        return "Rp $formatted"
     }
 
     private fun formatQty(qty: Double): String {
@@ -408,20 +918,16 @@ object AskosVoicePosEngine {
 
     private fun normalizeText(raw: String): String {
         var text = raw.lowercase(Locale("id", "ID")).trim()
-        // Hapus wake-word sapaan
         text = text.replace(Regex("^(hei |hai |halo |eh |woy |mas |mbak )?(askos|as kos|askoz|ascos|zokas|kasir)[,\\s]*"), "")
-        // Normalisasi frasa bahasa daerah
         for ((regional, standard) in regionalPhraseMap) {
             if (text.contains(regional)) {
                 text = text.replace(Regex("\\b${Regex.escape(regional)}\\b"), standard)
             }
         }
-        // Normalisasi desimal: "5 koma 5", "5 titik 5", "5,5", "2 setengah", "2 separo"
         text = text.replace(Regex("(\\d+)\\s*(koma|titik|point)\\s*(\\d+)"), "$1.$3")
         text = text.replace(Regex("(\\d+),(\\d+)"), "$1.$2")
         text = text.replace(Regex("(\\d+)\\s+(setengah|separo|separuh|satengah|satengnga)"), "$1.5")
         text = text.replace(Regex("(\\d+)\\s+(seperempat|seprapat|saparapat)"), "$1.25")
-        // Konversi kata angka bahasa Indonesia & daerah -> digit
         val tokens = text.split(Regex("\\s+")).map { token ->
             numberWords[token] ?: token
         }
@@ -450,7 +956,6 @@ object AskosVoicePosEngine {
             }
         }
 
-        // Hapus kata pengisi ringan yang sering ikut terucap
         work = work
             .replace(Regex("\\b(nya|dong|ya|aja|saja|nih|tuh|tolong|yang)\\b"), " ")
             .replace(Regex("\\s+"), " ")
@@ -467,27 +972,18 @@ object AskosVoicePosEngine {
         if (ribuMatch != null) {
             return ((ribuMatch.groupValues[1].toDoubleOrNull() ?: 0.0) * 1_000).toLong()
         }
-        val rawNum = Regex("\\b(\\d{4,7})\\b").find(cleaned)
+        val rawNum = Regex("\\b(\\d{3,7})\\b").find(cleaned)
         return rawNum?.groupValues?.get(1)?.toLongOrNull()
     }
 
-    /**
-     * Pencocokan produk cerdas 4 lapis:
-     * 1. Exact / StartsWith / Contains
-     * 2. Token overlap
-     * 3. Normalisasi Fonetik Indonesia/Daerah (cth: "ayem"->"ayam", "gulo"->"gula", "kopi"->"koppi")
-     * 4. Fuzzy Levenshtein Similarity (>= 0.72)
-     */
     private fun findBestProductMatch(query: String, products: List<ProductEntity>): ProductEntity? {
         if (query.isBlank() || products.isEmpty()) return null
         val q = query.lowercase(Locale("id", "ID")).trim()
 
-        // Lapis 1: Exact / Prefix / Substring
         products.firstOrNull { it.name.lowercase(Locale("id", "ID")) == q }?.let { return it }
         products.firstOrNull { it.name.lowercase(Locale("id", "ID")).startsWith(q) }?.let { return it }
         products.firstOrNull { it.name.lowercase(Locale("id", "ID")).contains(q) }?.let { return it }
 
-        // Lapis 2-4: Skor gabungan Token + Fonetik + Levenshtein
         val qWords = q.split(" ").filter { it.length >= 2 }
         if (qWords.isEmpty()) return null
         val qPhonetic = toIndonesianPhonetic(q)
@@ -531,7 +1027,6 @@ object AskosVoicePosEngine {
         return if (bestScore >= 0.72) bestProd else null
     }
 
-    /** Normalisasi bunyi khas logat Indonesia & daerah (Jawa/Sunda/Madura/Melayu) */
     private fun toIndonesianPhonetic(input: String): String {
         var s = input.lowercase(Locale("id", "ID")).replace(Regex("[^a-z0-9\\s]"), "")
         s = s.replace("kh", "h")
@@ -545,9 +1040,8 @@ object AskosVoicePosEngine {
             .replace("c", "s")
             .replace("ai", "e")
             .replace("au", "o")
-            .replace("o", "a") // logat Jawa/Madura: gulo/gula, limo/lima
-            .replace("e", "a") // ayem/ayam, paser/pasir
-        // Hapus huruf ganda berurutan (cth: "koppi" -> "kopi")
+            .replace("o", "a")
+            .replace("e", "a")
         val sb = StringBuilder()
         var prev = '\u0000'
         for (ch in s) {
