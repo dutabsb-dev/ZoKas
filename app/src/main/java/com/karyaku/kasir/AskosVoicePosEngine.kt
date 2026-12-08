@@ -1,5 +1,6 @@
 package com.karyaku.kasir
 
+import com.karyaku.kasir.data.local.BestSellerData
 import com.karyaku.kasir.data.local.CustomerEntity
 import com.karyaku.kasir.data.local.ExpenseEntity
 import com.karyaku.kasir.data.local.ProductEntity
@@ -590,7 +591,7 @@ object AskosVoicePosEngine {
             return if (ctx.bestSellers.isEmpty()) {
                 AskosPosAction.SpeakOnlyInfo("Belum ada data penjualan yang cukup untuk menentukan produk terlaris.")
             } else {
-                val top3 = ctx.bestSellers.take(3).mapIndexed { idx, item ->
+                val top3 = ctx.bestSellers.take(3).mapIndexed { idx: Int, item: BestSellerData ->
                     "${idx + 1}. ${item.productName}"
                 }.joinToString(", ")
                 AskosPosAction.SpeakOnlyInfo("Produk paling laris di toko saat ini adalah: $top3.")
